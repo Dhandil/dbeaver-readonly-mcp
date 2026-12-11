@@ -54,6 +54,29 @@ with subprocess.Popen([sys.argv[1], "-cp", sys.argv[2], "io.github.dhandil.dbeav
         assert replies["delete"]["result"]["isError"] and replies["multi"]["result"]["isError"], replies
         assert replies["unknown"]["error"]["code"] == -32602, replies["unknown"]
         assert "slow" not in replies, "已取消的调用仍返回了结果"
+
+        batch = [call(i, "run_query", sql="SELECT SLOW FROM DUAL") for i in range(8)]
+        batch += [call("overflow", "list_connections"), call("control", "get_service_status")]
+        wire = "".join(json.dumps(item) + "\n" for item in batch)
+        response = subprocess.run([sys.executable, project / "bridge.py"], input=wire,
+                                  capture_output=True, text=True, check=True, timeout=10)
+        ordered = [json.loads(line) for line in response.stdout.splitlines()]
+        replies = {reply["id"]: reply for reply in ordered}
+        assert replies["overflow"]["error"]["code"] == -32000, replies["overflow"]
+        assert ordered.index(replies["control"]) < min(ordered.index(replies[i]) for i in range(8)), ordered
+
+        # Keep an accepted client open while the server shuts down.
+        pathname = Path(os.environ["DBEAVER_READONLY_MCP_DIR"]) / "mcp.sock"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as idle:
+            idle.settimeout(2)
+            idle.connect(str(pathname))
+            idle.sendall(b"{")
+            barrier = subprocess.run([sys.executable, project / "bridge.py"],
+                                     input=json.dumps(call("barrier", "get_service_status")) + "\n",
+                                     capture_output=True, text=True, check=True, timeout=5)
+            assert "result" in json.loads(barrier.stdout)
+            java.stdin.close()
+            assert idle.recv(1) == b"", "已停止的服务仍保留客户端连接"
     finally:
         java.stdin.close()
         assert java.wait(timeout=10) == 0

@@ -46,6 +46,10 @@ final class SocketServer implements AutoCloseable {
     private final Tools tools;
     private final AuditLog audit;
     private final Thread worker;
+    private static final int MAX_CLIENTS = 32;
+    private final java.util.Set<SocketChannel> clients = new java.util.HashSet<>();
+    private final java.util.concurrent.Semaphore ordinaryRequests = new java.util.concurrent.Semaphore(8);
+    private boolean closed;
 
     static SocketServer start(Path directory, Tools tools) throws IOException {
         return start(directory, tools, new AuditLog());
@@ -116,7 +120,20 @@ final class SocketServer implements AutoCloseable {
         while (server.isOpen() && !Thread.currentThread().isInterrupted()) {
             try {
                 SocketChannel client = server.accept();
-                Thread.ofVirtual().name("DBeaver Read-Only MCP request").start(() -> handle(client));
+                synchronized (clients) {
+                    if (closed || clients.size() >= MAX_CLIENTS) {
+                        client.close();
+                        continue;
+                    }
+                    clients.add(client);
+                }
+                try {
+                    Thread.ofVirtual().name("DBeaver Read-Only MCP request").start(() -> handle(client));
+                } catch (RuntimeException | Error failure) {
+                    synchronized (clients) { clients.remove(client); }
+                    try { client.close(); } catch (IOException closeFailure) { failure.addSuppressed(closeFailure); }
+                    throw failure;
+                }
             } catch (IOException ignored) {
                 // A disconnected client only interrupts its own request.
             } catch (VirtualMachineError error) {
@@ -143,6 +160,8 @@ final class SocketServer implements AutoCloseable {
             throw error;
         } catch (Error ignored) {
             // A failed request must not end the service; the next one starts clean.
+        } finally {
+            synchronized (clients) { clients.remove(client); }
         }
     }
 
@@ -193,12 +212,17 @@ final class SocketServer implements AutoCloseable {
         long started = System.nanoTime();
         String name = null;
         boolean success = false;
+        boolean admitted = false;
         try {
             JsonObject call = JSON.fromJson(request, JsonObject.class);
             if (call == null || !call.has("arguments") || !call.get("arguments").isJsonObject()) {
                 throw new McpFailure("MCP 请求参数无效。");
             }
             name = DatabaseTools.requiredText(call, "name", 40);
+            if (!java.util.Set.of("get_service_status", "get_query_status", "cancel_query").contains(name)) {
+                admitted = ordinaryRequests.tryAcquire();
+                if (!admitted) throw new McpFailure("MCP 在途请求已达上限，请稍后重试。");
+            }
             var response = Map.of("data", tools.call(name, call.getAsJsonObject("arguments")));
             success = true;
             return response;
@@ -217,6 +241,7 @@ final class SocketServer implements AutoCloseable {
         } catch (Error error) {
             return Map.of("error", "插件无法处理这次调用，请确认 DBeaver 版本与插件匹配。");
         } finally {
+            if (admitted) ordinaryRequests.release();
             audit.add(name, success, started);
         }
     }
@@ -227,6 +252,12 @@ final class SocketServer implements AutoCloseable {
 
     @Override
     public void close() throws IOException {
+        synchronized (clients) {
+            closed = true;
+            for (SocketChannel client : clients) {
+                try { client.close(); } catch (IOException ignored) { }
+            }
+        }
         try {
             server.close();
             worker.interrupt();

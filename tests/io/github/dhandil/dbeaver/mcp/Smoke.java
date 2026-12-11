@@ -174,6 +174,7 @@ public final class Smoke {
 
         var running = new DatabaseTools.QueryJob();
         require(running.requestCancel(), "A running query refused a cancel request.");
+        require(!running.requestCancel(), "Repeated cancellation was accepted.");
         require(running.running(), "A cancel request ended the query before the driver confirmed it.");
         require(Boolean.TRUE.equals(running.describe().get("cancel_requested")), "The cancel request was not reported.");
         running.cancel();
@@ -229,6 +230,7 @@ public final class Smoke {
 
     private static Object fakeTool(String name, JsonObject arguments) {
         return switch (name) {
+            case "get_service_status" -> Map.of("running", true);
             case "list_connections" -> List.of(Map.of("name", "隔离测试", "database", "DM8"));
             case "run_query" -> {
                 String sql = ReadOnlySql.validate(DatabaseTools.requiredText(arguments, "sql", 16_000));

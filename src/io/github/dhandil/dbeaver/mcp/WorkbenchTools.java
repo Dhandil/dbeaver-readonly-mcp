@@ -327,6 +327,9 @@ final class WorkbenchTools {
         return Display.getDefault().syncCall(() -> {
             ensureRunning();
             var page = activePage();
+            int matches = 0;
+            int position = -1;
+            SQLEditor target = null;
             if (page != null) {
                 for (var ref : page.getEditorReferences()) {
                     if (ref.getEditor(false) instanceof SQLEditor editor && editor.getDataSourceContainer() == approved
@@ -334,10 +337,16 @@ final class WorkbenchTools {
                         String document = editor.getDocument().get();
                         int offset = document.indexOf(statement);
                         if (offset < 0) continue;
-                        page.activate(editor);
-                        editor.selectAndReveal(offset, statement.length());
-                        return Map.of("focused", true, "matches", countMatches(document, statement));
+                        target = editor;
+                        position = offset;
+                        matches += countMatches(document, statement);
                     }
+                }
+                if (matches > 1) return Map.of("focused", false, "matches", matches);
+                if (target != null) {
+                    page.activate(target);
+                    target.selectAndReveal(position, statement.length());
+                    return Map.of("focused", true, "matches", 1);
                 }
             }
             throw new McpFailure("该语句已不在可定位的打开标签页中。");

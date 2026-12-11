@@ -211,7 +211,7 @@ final class DatabaseTools implements SocketServer.Tools {
 
         /** @return true when this call is the one that asked the running query to stop. */
         synchronized boolean requestCancel() {
-            if (!"running".equals(state)) {
+            if (cancelRequested || !"running".equals(state)) {
                 return false;
             }
             cancelRequested = true;

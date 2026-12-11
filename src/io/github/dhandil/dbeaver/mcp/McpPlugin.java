@@ -111,8 +111,8 @@ public final class McpPlugin extends AbstractUIPlugin {
         }
     }
 
-    private Object route(String tool, JsonObject arguments) throws org.jkiss.dbeaver.DBException, java.sql.SQLException {
-        var current = tools;
+    private Object route(Map<String, DatabaseTools> current, String tool, JsonObject arguments) throws org.jkiss.dbeaver.DBException, java.sql.SQLException {
+        if (tools != current) throw new McpFailure("本次调用所属的服务已停止。");
         if ("get_call_log".equals(tool)) return audit.snapshot();
         if ("list_connections".equals(tool) || "get_service_status".equals(tool)) {
             var connections = current.entrySet().stream().map(entry -> Map.of(
@@ -177,8 +177,10 @@ public final class McpPlugin extends AbstractUIPlugin {
             ? Path.of(System.getProperty("user.home"), ".dbeaver-readonly-mcp") : Path.of(directory);
         try {
             candidates.values().forEach(DatabaseTools::start);
-            tools = Collections.unmodifiableMap(candidates);
-            server = SocketServer.start(path.toAbsolutePath(), this::route, audit);
+            var authorized = Collections.unmodifiableMap(candidates);
+            tools = authorized;
+            server = SocketServer.start(path.toAbsolutePath(),
+                (tool, arguments) -> route(authorized, tool, arguments), audit);
             startupProblem = "";
         } catch (IOException | RuntimeException problem) {
             tools = Map.of();

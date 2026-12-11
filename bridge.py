@@ -131,6 +131,9 @@ OUTPUT_LOCK = threading.Lock()
 STATE_LOCK = threading.Lock()
 WORKERS_LOCK = threading.Lock()
 WORKERS = set()
+CONTROL_TOOLS = {"get_service_status", "get_query_status", "cancel_query"}
+TOOL_SLOTS = threading.BoundedSemaphore(8)
+CONTROL_SLOTS = threading.BoundedSemaphore(4)
 CANCELLED = set()
 MAX_PENDING_CANCELS = 256
 WORKER_JOIN_SECONDS = 40
@@ -155,15 +158,25 @@ def remember_cancelled(arguments):
 
 
 def start_tool(request_id, name, tool_arguments):
+    slots = CONTROL_SLOTS if name in CONTROL_TOOLS else TOOL_SLOTS
+    if not slots.acquire(blocking=False):
+        return error(-32000, "MCP 在途请求已达上限，请稍后重试。", request_id)
     with STATE_LOCK:
         CANCELLED.discard(request_id)
-    worker = threading.Thread(target=run_tool, args=(request_id, name, tool_arguments), daemon=True)
+    worker = threading.Thread(target=run_tool, args=(request_id, name, tool_arguments, slots), daemon=True)
     with WORKERS_LOCK:
         WORKERS.add(worker)
-    worker.start()
+    try:
+        worker.start()
+    except RuntimeError:
+        with WORKERS_LOCK:
+            WORKERS.discard(worker)
+        slots.release()
+        return error(-32000, "MCP 无法启动请求。", request_id)
+    return None
 
 
-def run_tool(request_id, name, tool_arguments):
+def run_tool(request_id, name, tool_arguments, slots):
     try:
         reply = call_plugin(name, tool_arguments)
         with STATE_LOCK:
@@ -180,6 +193,7 @@ def run_tool(request_id, name, tool_arguments):
     finally:
         with WORKERS_LOCK:
             WORKERS.discard(threading.current_thread())
+        slots.release()
 
 
 def handle(request):
@@ -216,8 +230,7 @@ def handle(request):
         tool_arguments = arguments.get("arguments", {})
         if not isinstance(name, str) or name not in TOOL_NAMES or not isinstance(tool_arguments, dict):
             return error(-32602, "工具名称或参数无效。", request_id)
-        start_tool(request_id, name, tool_arguments)
-        return None
+        return start_tool(request_id, name, tool_arguments)
     return error(-32601, "未知的 MCP 方法。", request_id)
 
 
