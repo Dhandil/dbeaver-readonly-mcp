@@ -1,0 +1,23 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: DBeaver Read-Only MCP
+Bundle-SymbolicName: io.github.dhandil.dbeaver.readonlymcp;singleton:=true
+Bundle-Version: 0.4.0
+Bundle-Vendor: Dhandil
+Bundle-Activator: io.github.dhandil.dbeaver.mcp.McpPlugin
+Bundle-ActivationPolicy: lazy
+Bundle-RequiredExecutionEnvironment: JavaSE-25
+Require-Bundle: org.eclipse.ui,
+ org.eclipse.core.runtime,
+ org.jkiss.dbeaver.model,
+ org.jkiss.dbeaver.model.jdbc,
+ org.jkiss.dbeaver.ext.dameng,
+ org.jkiss.dbeaver.ext.generic,
+ org.jkiss.dbeaver.ui.navigator,
+ org.jkiss.dbeaver.ui.editors.sql,
+ org.jkiss.dbeaver.ui.editors.data,
+ org.eclipse.equinox.preferences,
+ com.google.gson,
+ com.github.jsqlparser
+
+

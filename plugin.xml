@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?eclipse version="3.5"?>
+<plugin>
+    <extension point="org.eclipse.ui.startup">
+        <startup class="io.github.dhandil.dbeaver.mcp.McpPlugin$Startup"/>
+    </extension>
+    <extension point="org.eclipse.ui.commands">
+        <command id="io.github.dhandil.dbeaver.mcp.state" name="状态和调用日志…"/>
+        <command id="io.github.dhandil.dbeaver.mcp.authorize" name="管理 MCP 连接授权…"/>
+        <command id="io.github.dhandil.dbeaver.mcp.start" name="启动／停止服务"/>
+        <command id="io.github.dhandil.dbeaver.mcp.share" name="共享选中的结果单元格…"/>
+        <command id="io.github.dhandil.dbeaver.mcp.result" name="查看最近一次 MCP 查询结果…"/>
+    </extension>
+    <extension point="org.eclipse.ui.handlers">
+        <handler commandId="io.github.dhandil.dbeaver.mcp.state" class="io.github.dhandil.dbeaver.mcp.McpCommands$State"/>
+        <handler commandId="io.github.dhandil.dbeaver.mcp.authorize" class="io.github.dhandil.dbeaver.mcp.McpCommands$Authorize"/>
+        <handler commandId="io.github.dhandil.dbeaver.mcp.start" class="io.github.dhandil.dbeaver.mcp.McpCommands$Start"/>
+        <handler commandId="io.github.dhandil.dbeaver.mcp.share" class="io.github.dhandil.dbeaver.mcp.McpCommands$Share"/>
+        <handler commandId="io.github.dhandil.dbeaver.mcp.result" class="io.github.dhandil.dbeaver.mcp.McpCommands$LastResult"/>
+    </extension>
+    <extension point="org.eclipse.ui.menus">
+        <menuContribution locationURI="menu:org.eclipse.ui.main.menu?after=additions">
+            <menu id="io.github.dhandil.dbeaver.mcp.menu" label="只读 MCP">
+                <command commandId="io.github.dhandil.dbeaver.mcp.state" style="push"/>
+                <command commandId="io.github.dhandil.dbeaver.mcp.authorize" style="push"/>
+                <command commandId="io.github.dhandil.dbeaver.mcp.start" style="push"/>
+                <command commandId="io.github.dhandil.dbeaver.mcp.share" style="push"/>
+                <command commandId="io.github.dhandil.dbeaver.mcp.result" style="push"/>
+            </menu>
+        </menuContribution>
+    </extension>
+</plugin>

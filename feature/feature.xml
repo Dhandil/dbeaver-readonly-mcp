@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feature id="io.github.dhandil.dbeaver.readonlymcp.feature"
+         label="DBeaver Read-Only MCP (DM8)"
+         version="0.4.0"
+         provider-name="Dhandil">
+    <description>在已打开的达梦连接上执行受限的只读 MCP 查询。</description>
+    <plugin id="io.github.dhandil.dbeaver.readonlymcp" version="0.4.0" unpack="false"/>
+</feature>
+
