@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <site>
-    <feature url="features/io.github.dhandil.dbeaver.readonlymcp.feature_0.6.0.jar"
-             id="io.github.dhandil.dbeaver.readonlymcp.feature" version="0.6.0">
+    <feature url="features/io.github.dhandil.dbeaver.readonlymcp.feature_0.6.1.jar"
+             id="io.github.dhandil.dbeaver.readonlymcp.feature" version="0.6.1">
         <category name="io.github.dhandil.dbeaver.mcp"/>
     </feature>
     <category-def name="io.github.dhandil.dbeaver.mcp" label="只读 MCP"/>

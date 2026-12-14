@@ -4,10 +4,17 @@
     fontSize: 13,
     lineHeight: 1.2,
     cursorBlink: true,
+    minimumContrastRatio: 4.5,
     theme: {
-      background: '#1e1e1e', foreground: '#d4d4d4', cursor: '#d4d4d4',
-      black: '#1e1e1e', red: '#cd3131', green: '#0dbc79', yellow: '#e5e510',
-      blue: '#2472c8', magenta: '#bc3fbc', cyan: '#11a8cd', white: '#e5e5e5'
+      background: '#ffffff', foreground: '#192638',
+      cursor: '#195eae', cursorAccent: '#ffffff',
+      selectionBackground: '#cce3ff', selectionForeground: '#10243d',
+      selectionInactiveBackground: '#e2eaf4',
+      black: '#192638', red: '#b42318', green: '#13734b', yellow: '#885400',
+      blue: '#195eae', magenta: '#853e98', cyan: '#006972', white: '#e5e9ef',
+      brightBlack: '#586777', brightRed: '#ce2c23', brightGreen: '#087d4d',
+      brightYellow: '#966000', brightBlue: '#1269c2', brightMagenta: '#9a39af',
+      brightCyan: '#007681', brightWhite: '#ffffff'
     }
   });
   const fit = new FitAddon.FitAddon();

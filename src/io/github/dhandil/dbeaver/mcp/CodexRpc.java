@@ -78,7 +78,7 @@ final class CodexRpc implements AutoCloseable {
         }
         writer = process.outputWriter(StandardCharsets.UTF_8);
         Thread.ofVirtual().name("Codex stdio").start(this::read);
-        call("initialize", object("clientInfo", object("name", "dbeaver_codex", "title", "DBeaver Codex", "version", "0.6.0"),
+        call("initialize", object("clientInfo", object("name", "dbeaver_codex", "title", "DBeaver Codex", "version", "0.6.1"),
             "capabilities", object("experimentalApi", true)));
         write(object("method", "initialized"));
     }

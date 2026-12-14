@@ -64,10 +64,10 @@ if [[ "${1:-}" == "test" ]]; then
 fi
 
 "$jar_tool" --create \
-    --file "$staging/input/plugins/io.github.dhandil.dbeaver.readonlymcp_0.6.0.jar" \
+    --file "$staging/input/plugins/io.github.dhandil.dbeaver.readonlymcp_0.6.1.jar" \
     --manifest META-INF/MANIFEST.MF -C "$staging/classes" . plugin.xml
 "$jar_tool" --create \
-    --file "$staging/input/features/io.github.dhandil.dbeaver.readonlymcp.feature_0.6.0.jar" \
+    --file "$staging/input/features/io.github.dhandil.dbeaver.readonlymcp.feature_0.6.1.jar" \
     -C feature feature.xml
 
 mkdir -p "$staging/config/org.eclipse.equinox.simpleconfigurator"

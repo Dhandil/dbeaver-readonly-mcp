@@ -1,4 +1,4 @@
-# DBeaver 只读 MCP 0.6.0
+# DBeaver 只读 MCP 0.6.1
 
 适用于 macOS 上的 DBeaver 社区版 26.3 和达梦 DM8。Codex 启动 bridge.py，桥接脚本通过当前系统用户专用的 Unix 套接字联系 DBeaver。
 
@@ -20,7 +20,7 @@
 
 ## 使用图形化 Codex 助手
 
-从 0.5.0 升级时，在「帮助」→「安装新软件」中选本仓库的 `build/p2` 更新源，安装 0.6.0 后重启。已配置的数据库授权和 Codex MCP 注册可以沿用。两个菜单入口独立，原终端仍可使用。
+从 0.5.0 或 0.6.0 升级时，在「帮助」→「安装新软件」中选本仓库的 `build/p2` 更新源，安装 0.6.1 后重启。已配置的数据库授权和 Codex MCP 注册可以沿用。两个菜单入口独立，原终端仍可使用。
 
 1. 先在终端登录 Codex。助手使用本机的 `codex app-server --stdio`，依次查找 `/opt/homebrew/bin/codex`、`/usr/local/bin/codex` 和 `~/.local/bin/codex`。本次验证使用 Codex CLI 0.160.1。
 2. 选择「只读 MCP」→「打开 Codex 助手」。输入问题，按 Enter 发送，Shift + Enter 换行。发送前可用底部下拉列表切换模型。回答生成时点方形按钮停止。代码块右上角可以复制 SQL。
@@ -32,7 +32,7 @@
 ## 在 DBeaver 中使用 Codex 终端
 
 1. 安装插件并重启 DBeaver。如果已经注册过本仓库的 `bridge.py`，可以继续使用原有的注册和连接授权。
-2. 确认只读 MCP 服务已启动，选择「只读 MCP」→「打开 Codex 终端」。终端从当前用户的主目录启动 `/bin/zsh -l`。需要切换工作目录时先用 `cd`。
+2. 确认只读 MCP 服务已启动，选择「只读 MCP」→「打开 Codex 终端」。终端使用白底深色文字、蓝色光标和浅蓝色选区，从当前用户的主目录启动 `/bin/zsh -l`。需要切换工作目录时先用 `cd`。
 3. 输入 `codex` 并回车。首次启动可能分别询问后台服务功能设置和 hooks 信任，请按实际情况选择。若 ChatGPT 账号提示默认模型 `gpt-6.3-astra` 不可用，可用 `/model` 切到账号可用的 GPT-6.1 Terra。
 4. 例如「用 dbeaver-readonly 列出已授权连接，再查指定连接的前 5 个模式」。可以在「状态和调用日志」中核对工具调用。
 

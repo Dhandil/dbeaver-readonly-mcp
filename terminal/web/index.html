@@ -5,9 +5,11 @@
 <title>Codex 终端</title>
 <link rel="stylesheet" href="/xterm.css?token=__TOKEN__">
 <style>
-  html, body { margin: 0; padding: 0; height: 100%; background: #1e1e1e; overflow: hidden; }
+  :root { color-scheme: light; }
+  html, body { margin: 0; padding: 0; height: 100%; background: #ffffff; color: #192638; overflow: hidden; }
   #screen { width: 100%; height: 100%; padding: 6px; box-sizing: border-box; }
-  .xterm .xterm-viewport { overflow-y: auto; }
+  .xterm .xterm-viewport { background-color: #ffffff; overflow-y: auto; }
+  .xterm .composition-view { background: #ffffff; color: #192638; }
 </style>
 </head>
 <body>
