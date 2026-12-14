@@ -37,20 +37,37 @@ classpath="$dbeaver/plugins/*"
 "$jdk/bin/javac" -encoding UTF-8 --release 25 -classpath "$classpath" \
     -d "$staging/classes" @"$staging/sources"
 
+(
+    cd assistant
+    if [[ ! -x node_modules/.bin/esbuild || package-lock.json -nt node_modules/.package-lock.json ]]; then
+        npm ci --ignore-scripts --no-audit --no-fund
+    fi
+    node_modules/.bin/tsc --noEmit
+    node build.mjs "$staging/classes/assistant"
+)
+
+assets="$staging/classes/terminal"
+mkdir -p "$assets/web"
+cp terminal/{pty_bridge.py,LICENSE-xterm,LICENSE-addon-fit} "$assets/"
+cp terminal/web/{index.html,terminal.js,xterm.js,xterm.css,addon-fit.js} "$assets/web/"
+
 if [[ "${1:-}" == "test" ]]; then
     find tests -name '*.java' -print > "$staging/test-sources"
     "$jdk/bin/javac" -encoding UTF-8 --release 25 -classpath "$classpath:$staging/classes" \
         -d "$staging/classes" @"$staging/test-sources"
+    "$jdk/bin/java" -cp "$classpath:$staging/classes" io.github.dhandil.dbeaver.mcp.ChatSmoke
+    node tests/markdown.mjs
     DBEAVER_READONLY_MCP_DIR="$staging/socket" \
         /usr/bin/python3 tests/smoke.py "$jdk/bin/java" "$classpath:$staging/classes"
+    /usr/bin/python3 tests/terminal.py "$jdk/bin/java" "$classpath:$staging/classes"
     exit 0
 fi
 
 "$jar_tool" --create \
-    --file "$staging/input/plugins/io.github.dhandil.dbeaver.readonlymcp_0.4.0.jar" \
+    --file "$staging/input/plugins/io.github.dhandil.dbeaver.readonlymcp_0.6.0.jar" \
     --manifest META-INF/MANIFEST.MF -C "$staging/classes" . plugin.xml
 "$jar_tool" --create \
-    --file "$staging/input/features/io.github.dhandil.dbeaver.readonlymcp.feature_0.4.0.jar" \
+    --file "$staging/input/features/io.github.dhandil.dbeaver.readonlymcp.feature_0.6.0.jar" \
     -C feature feature.xml
 
 mkdir -p "$staging/config/org.eclipse.equinox.simpleconfigurator"

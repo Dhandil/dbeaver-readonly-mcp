@@ -91,6 +91,37 @@ public final class McpCommands {
         }
     }
 
+    public static final class Assistant extends AbstractHandler {
+        @Override
+        public Object execute(ExecutionEvent event) {
+            var window = HandlerUtil.getActiveWorkbenchWindow(event);
+            if (window == null || window.getActivePage() == null) return null;
+            try {
+                window.getActivePage().showView(AssistantView.ID);
+            } catch (org.eclipse.ui.PartInitException error) {
+                MessageDialog.openError(window.getShell(), TITLE, "无法打开 Codex 助手视图。");
+            }
+            return null;
+        }
+    }
+
+    public static final class Terminal extends AbstractHandler {
+        @Override
+        public Object execute(ExecutionEvent event) {
+            var window = HandlerUtil.getActiveWorkbenchWindow(event);
+            if (window == null || window.getActivePage() == null) return null;
+            try {
+                TerminalBridge.checkService();
+                window.getActivePage().showView(TerminalView.ID);
+            } catch (McpFailure error) {
+                MessageDialog.openInformation(window.getShell(), TITLE, error.getMessage());
+            } catch (org.eclipse.ui.PartInitException error) {
+                MessageDialog.openError(window.getShell(), TITLE, "无法打开 Codex 终端视图。");
+            }
+            return null;
+        }
+    }
+
     public static final class Share extends AbstractHandler {
         @Override
         public Object execute(ExecutionEvent event) {

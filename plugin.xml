@@ -4,7 +4,15 @@
     <extension point="org.eclipse.ui.startup">
         <startup class="io.github.dhandil.dbeaver.mcp.McpPlugin$Startup"/>
     </extension>
+    <extension point="org.eclipse.ui.views">
+        <view id="io.github.dhandil.dbeaver.mcp.assistantView" name="Codex 助手"
+              class="io.github.dhandil.dbeaver.mcp.AssistantView" restorable="false"/>
+        <view id="io.github.dhandil.dbeaver.mcp.terminalView" name="Codex 终端"
+              class="io.github.dhandil.dbeaver.mcp.TerminalView" restorable="false"/>
+    </extension>
     <extension point="org.eclipse.ui.commands">
+        <command id="io.github.dhandil.dbeaver.mcp.assistant" name="打开 Codex 助手"/>
+        <command id="io.github.dhandil.dbeaver.mcp.terminal" name="打开 Codex 终端"/>
         <command id="io.github.dhandil.dbeaver.mcp.state" name="状态和调用日志…"/>
         <command id="io.github.dhandil.dbeaver.mcp.authorize" name="管理 MCP 连接授权…"/>
         <command id="io.github.dhandil.dbeaver.mcp.start" name="启动／停止服务"/>
@@ -12,6 +20,8 @@
         <command id="io.github.dhandil.dbeaver.mcp.result" name="查看最近一次 MCP 查询结果…"/>
     </extension>
     <extension point="org.eclipse.ui.handlers">
+        <handler commandId="io.github.dhandil.dbeaver.mcp.assistant" class="io.github.dhandil.dbeaver.mcp.McpCommands$Assistant"/>
+        <handler commandId="io.github.dhandil.dbeaver.mcp.terminal" class="io.github.dhandil.dbeaver.mcp.McpCommands$Terminal"/>
         <handler commandId="io.github.dhandil.dbeaver.mcp.state" class="io.github.dhandil.dbeaver.mcp.McpCommands$State"/>
         <handler commandId="io.github.dhandil.dbeaver.mcp.authorize" class="io.github.dhandil.dbeaver.mcp.McpCommands$Authorize"/>
         <handler commandId="io.github.dhandil.dbeaver.mcp.start" class="io.github.dhandil.dbeaver.mcp.McpCommands$Start"/>
@@ -24,6 +34,8 @@
                 <command commandId="io.github.dhandil.dbeaver.mcp.state" style="push"/>
                 <command commandId="io.github.dhandil.dbeaver.mcp.authorize" style="push"/>
                 <command commandId="io.github.dhandil.dbeaver.mcp.start" style="push"/>
+                <command commandId="io.github.dhandil.dbeaver.mcp.assistant" style="push"/>
+                <command commandId="io.github.dhandil.dbeaver.mcp.terminal" style="push"/>
                 <command commandId="io.github.dhandil.dbeaver.mcp.share" style="push"/>
                 <command commandId="io.github.dhandil.dbeaver.mcp.result" style="push"/>
             </menu>

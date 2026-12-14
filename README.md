@@ -1,10 +1,10 @@
-# DBeaver 只读 MCP 0.4.0
+# DBeaver 只读 MCP 0.6.0
 
 适用于 macOS 上的 DBeaver 社区版 26.3 和达梦 DM8。Codex 启动 bridge.py，桥接脚本通过当前系统用户专用的 Unix 套接字联系 DBeaver。
 
 ## 安装和使用
 
-1. 运行 `./build.sh` 生成本地更新源（需要 JDK 25 和本机 DBeaver）。然后在 DBeaver 中选择「帮助」→「安装新软件」→「添加」→「本地」，选择生成的 build/p2 文件夹。
+1. 运行 `./build.sh` 生成本地更新源（需要 JDK 25、本机 DBeaver 和 Node.js/npm）。然后在 DBeaver 中选择「帮助」→「安装新软件」→「添加」→「本地」，选择生成的 build/p2 文件夹。
 2. 重启 DBeaver。打开「只读 MCP」→「管理 MCP 连接授权」，批量勾选达梦只读连接，取消勾选即可撤销。通过「启动／停止服务」开启服务。需要 Agent 在断开时重连，请提前在 DBeaver 保存该连接的认证凭据。
 3. 如果还没登记 Codex MCP，在本仓库目录下运行下面的命令，再打开新的 Codex 会话。
 
@@ -17,6 +17,30 @@
 插件记住工作区中的授权和启停选择。工具在多条连接获授权时使用 list_connections 返回的 connection_id；只有一条授权时可省略。DBeaver 启动时会恢复上次启用的 MCP 服务，实际数据库连接由 Agent 发起。通过菜单可以停止服务或撤销授权。状态和调用日志窗口显示服务状态、已授权连接及其在线状态、最近 100 次调用的时间、工具名、耗时和是否成功。调用日志只存于内存。
 
 [Codex 本地 MCP 配置文档](https://learn.chatgpt.com/docs/extend/mcp?surface=cli#configure-with-the-cli)
+
+## 使用图形化 Codex 助手
+
+从 0.5.0 升级时，在「帮助」→「安装新软件」中选本仓库的 `build/p2` 更新源，安装 0.6.0 后重启。已配置的数据库授权和 Codex MCP 注册可以沿用。两个菜单入口独立，原终端仍可使用。
+
+1. 先在终端登录 Codex。助手使用本机的 `codex app-server --stdio`，依次查找 `/opt/homebrew/bin/codex`、`/usr/local/bin/codex` 和 `~/.local/bin/codex`。本次验证使用 Codex CLI 0.160.1。
+2. 选择「只读 MCP」→「打开 Codex 助手」。输入问题，按 Enter 发送，Shift + Enter 换行。发送前可用底部下拉列表切换模型。回答生成时点方形按钮停止。代码块右上角可以复制 SQL。
+3. 点击右上角的加号开启新对话，第一条消息发送时创建会话。时钟按钮列出历史会话，点击标题重命名。归档需确认，归档的会话不再显示。助手按工作目录 `~/.dbeaver-readonly-mcp/assistant` 筛选历史。消息由 Codex 按其本地策略保存，未发送的草稿不持久化。关闭助手将结束本视图的进程，之后可从历史继续。
+4. 需要查库时请启动只读 MCP 服务。对话中的工具卡片显示名称、状态和耗时，不展示原始工具参数或结果。工具返回的授权数据可供模型生成回答，回答和提问都可能进入会话历史。不要输入凭据或禁止共享的业务信息。
+
+助手通过标准输入输出与本机 Codex 通信。它给自己的进程设置只读沙箱、关闭通用命令执行、联网搜索和其他 MCP 集成，不改写全局配置。打开或恢复会话时会核对沙箱和已暴露的工具。数据库权限仍由只读 MCP 控制。助手只展示简单的 MCP 确认和单问题选项请求。涉及文件修改、命令执行、额外系统权限、密钥或不支持的表单会被拒绝。已有工具的自动执行规则保持不变。
+
+## 在 DBeaver 中使用 Codex 终端
+
+1. 安装插件并重启 DBeaver。如果已经注册过本仓库的 `bridge.py`，可以继续使用原有的注册和连接授权。
+2. 确认只读 MCP 服务已启动，选择「只读 MCP」→「打开 Codex 终端」。终端从当前用户的主目录启动 `/bin/zsh -l`。需要切换工作目录时先用 `cd`。
+3. 输入 `codex` 并回车。首次启动可能分别询问后台服务功能设置和 hooks 信任，请按实际情况选择。若 ChatGPT 账号提示默认模型 `gpt-6.3-astra` 不可用，可用 `/model` 切到账号可用的 GPT-6.1 Terra。
+4. 例如「用 dbeaver-readonly 列出已授权连接，再查指定连接的前 5 个模式」。可以在「状态和调用日志」中核对工具调用。
+
+这是本机交互式终端。只读限制适用于插件的数据库工具，终端命令具有当前系统用户的权限。插件不会把终端内容自动发给 Agent。请勿在提示词中粘贴凭据或敏感数据。
+
+关闭视图或退出 DBeaver 会结束终端会话。输入 `exit` 退出 shell 后，关闭视图再打开即可新建会话。关闭终端不会停止 MCP 服务。若找不到 Codex，可以在终端用 `command -v codex` 检查登录 shell 的 PATH。
+
+终端依赖系统 `/usr/bin/python3`、`/bin/zsh` 和 SWT WebKit。xterm.js 及 FitAddon [随插件分发](terminal/README.md)。每个视图使用权限为 700 的独立临时目录，桥只监听 127.0.0.1 的随机端口。Java 用 SecureRandom 生成一次性令牌，通过标准输入传给桥。网页和静态资源要求令牌，WebSocket 还检查来源，握手成功后停止监听新连接。
 
 ## 工具
 
@@ -70,11 +94,11 @@ SQL 编辑器原文、原始错误消息、凭据、JDBC 地址和本地文件�
 
 ## 构建和验证
 
-需要 DBeaver 26.3、JDK 25 和 Python 3。可通过 DBEAVER_ECLIPSE 和 DBEAVER_MCP_JDK 指定路径。
+需要 DBeaver 26.3、JDK 25、Python 3 和 Node.js/npm（已用 Node.js 24 验证）。首次构建通过 npm ci 获取锁定的前端依赖。Vue、Markdown 和 SQL 高亮资源随插件打包。可通过 DBEAVER_ECLIPSE 和 DBEAVER_MCP_JDK 指定路径。
 
 ~~~bash
 ./build.sh
 ./build.sh test
 ~~~
 
-本地更新源在 build/p2。测试用模拟 JDBC 检查只读事务顺序，并通过本机套接字验证 MCP 协议、隐私过滤、调用日志、后台查询状态机、取消通知和停止服务。测试不连接业务库。
+本地更新源在 build/p2。测试用模拟 JDBC 检查只读事务顺序，并通过本机套接字验证 MCP 协议、隐私过滤、调用日志、后台查询状态机、取消通知和停止服务。终端测试使用临时目录启动真实 zsh，检查静态资源、令牌、来源、PTY、窗口缩放和进程回收。助手测试覆盖会话隔离、权限确认、工具摘要过滤、Markdown 和 SQL 高亮。自动化测试不连接业务库，也不消耗模型额度。
