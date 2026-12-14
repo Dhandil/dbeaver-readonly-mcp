@@ -1,17 +1,20 @@
-import {createApp, ref, nextTick, computed, onMounted, type RenderFunction} from 'vue'
+import {charts} from './charts'
+import {context,sent} from './context'
+import {diagrams} from './diagrams'
+import {watch, createApp, ref, nextTick, computed, onMounted, type RenderFunction} from 'vue'
 import {markdown} from './markdown'
 
-type Row = {key:string, type:string, text:string, status?:string, duration?:number}
+type Row = {key:string, type:string, text:string, status?:string, duration?:number, reason?:string,charts?:object[],source?:string}
 type Thread = {id:string, title:string, time:number}
 type Choice = {key:string, prompt:string, choices:string[]}
-type Model = {id:string, label:string, default:boolean}
+type Model = {id:string, label:string, default:boolean, levels:string[], saved:string}
 type Turn = {id:string, items:Row[], status:string}
 type Packet = {seq?:number, result?:unknown, error?:string, event:string, id:string, turn:string,
   status:string, key:string, delta:string, item:Row} & Choice
 
 declare global {
   interface Window {
-    dbeaverChat: (data:string) => boolean
+    dbeaverChat: (data:string) => boolean|string
     receiveChat: (batch:Packet[]) => void
   }
 }
@@ -29,6 +32,68 @@ function setup() {
   const busy = computed(() => running.value || loading.value)
   const examples = ['列出我已授权的达梦连接', '帮我分析最近一次 SQL 报错', '查看当前查询结果的行列数']
 
+  const effort=ref('')
+  const labels:Record<string,string>={none:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'极高'}
+  const current=computed(()=>models.value.find(m=>m.id===model.value))
+  watch(current,m=>{effort.value=m?.levels.includes(m.saved)?m.saved:''},{flush:'sync'})
+  const groups=computed(()=>{
+    const result:{key:string,user?:Row,items:Row[],tools:Row[],last?:Row}[]=[]
+    for(const row of rows.value){
+      if(row.type==='userMessage'||!result.length)
+        result.push({key:row.key,items:[],tools:[]})
+      const group=result.at(-1)!
+      if(row.type==='userMessage') group.user=row
+      else if(row.type==='mcpToolCall') group.tools.push(row)
+      else {
+        group.items.push(row)
+        if(row.type==='agentMessage' && row.text) group.last=row
+      }
+    }
+    return result
+  })
+  const searchText=ref(''),away=ref(false)
+  const filtered=computed(()=>threads.value.filter(t=>t.title.toLowerCase().includes(searchText.value.trim().toLowerCase())))
+  const nav=ref<{args:object,label:string,options:{id:string,label:string}[]}>()
+  function navigate(source:string){
+    if(!nav.value)return
+    const ok=window.dbeaverChat(JSON.stringify({op:'navigate',source,...nav.value.args}))
+    if(!ok)error.value='连接不可用，请检查授权。'
+    nav.value=undefined
+  }
+  async function destination(args:object,label:string){
+    try{
+      const options=await call<{id:string,label:string}[]>('lookup')
+      if(!options.length)throw Error('请先启动只读服务并授权连接。')
+      nav.value={args,label,options}
+      if(options.length===1)navigate(options[0].id)
+    }catch(e){error.value=(e as Error).message}
+  }
+  function scroll(){
+    const el=timeline.value
+    away.value=!!el&&el.scrollHeight-el.scrollTop-el.clientHeight>85
+  }
+  function icon(t:string){
+    return /SQL 报错/.test(t)?'⚠':/SQL/.test(t)?'〈〉':/结果集|选中数据/.test(t)?'▥':/字段/.test(t)?'▯':/索引/.test(t)?'⌗':'▦'
+  }
+  function validate(){
+    for(const f of ctx.files.value)f.invalid=!window.dbeaverChat(JSON.stringify({op:'valid',key:f.key}))
+    return !ctx.files.value.some(f=>f.invalid)
+  }
+  function chartBlock(spec:object){
+    return markdown('```chart\n'+JSON.stringify(spec)+'\n```')
+  }
+  function paste(e:ClipboardEvent){
+    const sql=e.clipboardData?.getData('text/plain')||''
+    if((sql.length>600||sql.split('\n').length>=8)&&/^\s*(select|with|explain)\b/im.test(sql)){
+      e.preventDefault()
+      if(!window.dbeaverChat(JSON.stringify({op:'paste',sql})))error.value='未添加，请先确认授权连接。'
+    }
+  }
+  const plot=ref('')
+  watch(plot,()=>{if(timeline.value)void diagrams(timeline.value)},{flush:'post'})
+  watch([groups,running,historyOpen],()=>{
+    if(!historyOpen.value && timeline.value) {if(running.value)charts(timeline.value);else void diagrams(timeline.value)}
+  },{flush:'post'})
   function call<T>(op:string, fields:object={}):Promise<T> {
     const seq = ++sequence
     return new Promise<T>((resolve,reject) => {
@@ -39,10 +104,20 @@ function setup() {
       }
     })
   }
+  const ctx=context(message=>error.value=message)
+  function detach(key?:string){
+    if(!key||plot.value.includes(key))plot.value=''
+    ctx.remove(key)
+  }
+  function drawLocal(key:string){
+    plot.value='```chart\n'+JSON.stringify({source:key,type:'bar',x:0,y:[1]})+'\n```'
+    ctx.preview.value=undefined
+    bottom(true)
+  }
   function focus() { nextTick(() => input.value?.focus()) }
   function bottom(force=false) {
     const el = timeline.value
-    if (force || !el || el.scrollHeight-el.scrollTop-el.clientHeight < 90)
+    if (force || !away.value)
       nextTick(() => { if (timeline.value) timeline.value.scrollTop = timeline.value.scrollHeight })
   }
   function upsert(row:Row) {
@@ -68,6 +143,11 @@ function setup() {
       else item?.resolve(e.result)
       return
     }
+    if(e.event==='notice'){error.value=e.error||'';return}
+    if(e.event==='attachments'){
+      ctx.add((e as unknown as {items:typeof ctx.files.value}).items)
+      historyOpen.value=false;focus();return
+    }
     if (e.event==='disconnected') return disconnect()
     if (!id.value || e.id!==id.value) return
     if (e.event==='turn/started') { turn.value=e.turn; running.value=true; return }
@@ -75,7 +155,10 @@ function setup() {
     switch(e.event) {
       case 'item/started':
       case 'item/completed':
-        if (e.item.type==='userMessage') rows.value=rows.value.filter(r => r.key!=='sending')
+        if (e.item.type==='userMessage') {
+          const i=rows.value.findIndex(r=>r.key==='sending')
+          if(i>=0){rows.value.splice(i,1,e.item);break}
+        }
         upsert(e.item)
         break
       case 'item/agentMessage/delta': {
@@ -105,13 +188,48 @@ function setup() {
     catch(e) {error.value = (e as Error).message}
     finally {loading.value=false}
   }
+  type Files=typeof ctx.files.value
+  const drafts=new Map<string,{text:string,files:Files,top:number,model:string,effort:string}>()
+  const submitted=new Map<string,Files>()
+  function stash(){
+    drafts.set(id.value,{text:draft.value,files:[...ctx.files.value],top:timeline.value?.scrollTop||0,model:model.value,effort:effort.value})
+    ctx.files.value=[]
+  }
+  function restore(){
+    const saved=drafts.get(id.value)
+    if(!saved)return
+    drafts.delete(id.value)
+    draft.value=saved.text;ctx.add(saved.files);validate()
+    if(models.value.some(m=>m.id===saved.model)){model.value=saved.model;effort.value=saved.effort}
+    nextTick(()=>{resize();if(timeline.value)timeline.value.scrollTop=saved.top})
+  }
+  function fresh(){
+    if(!id.value){historyOpen.value=false;focus();return}
+    stash();clear();restore()
+  }
+  function repeat(row:Row,again=false){
+    if(busy.value)return
+    if(draft.value||ctx.files.value.length){error.value='请先处理输入区的草稿或附件。';return}
+    const prior=sent(row.text)
+    draft.value=prior.message
+    const files=submitted.get(id.value+'|'+prior.message+JSON.stringify(prior.items))||[]
+    ctx.add(files);focus();nextTick(resize)
+    if(!validate()||prior.items.length!==files.length){
+      error.value='原附件引用不可用，请重新添加并核对后发送。';return
+    }
+    if(again)send()
+  }
   function clear() {
+    nav.value=undefined;away.value=false
+    ctx.remove();plot.value=''
+    effort.value=current.value?.saved || ''
     end(); id.value=''; title.value=''; rows.value=[]; older.value=''
     error.value=''; historyOpen.value=false; edit.value=''; draft.value=''; nextTick(resize); focus()
   }
   function init() {
-    const unsent=draft.value
-    clear(); draft.value=unsent
+    const unsent=draft.value,files=ctx.files.value
+    ctx.files.value=[]
+    clear(); draft.value=unsent;ctx.add(files)
     guard(async()=>{
       const data=await call<{models:Model[]}>('init')
       models.value=data.models
@@ -120,13 +238,21 @@ function setup() {
       focus()
     })
   }
-  function history(append=false) {
+  function history(append=false,all=false) {
+    if(!append)searchText.value=''
     if (busy.value) return
     edit.value=''; historyOpen.value=true
     guard(async()=>{
-      const page=await call<{data:Thread[],next:string}>('history',{cursor:append?more.value:''})
-      threads.value=append?[...threads.value,...page.data]:page.data
-      more.value=page.next
+      const seen=new Set<string>()
+      do {
+        const cursor=append?more.value:''
+        if(seen.has(cursor))break
+        seen.add(cursor)
+        const page=await call<{data:Thread[],next:string}>('history',{cursor})
+        threads.value=append?[...threads.value,...page.data]:page.data
+        more.value=page.next
+        append=true
+      }while(all&&more.value&&historyOpen.value&&searchText.value)
     })
   }
   async function turns() {
@@ -145,32 +271,39 @@ function setup() {
   }
   function open(thread:Thread) {
     guard(async()=>{
-      const data=await call<{id:string,model:string}>('open',{id:thread.id})
-      clear(); id.value=data.id; title.value=thread.title
+      const data=await call<{id:string,model:string,effort?:string}>('open',{id:thread.id})
+      stash();clear(); id.value=data.id; title.value=thread.title
       if (models.value.some(m=>m.id===data.model)) model.value=data.model
-      await turns()
+      if(data.effort && current.value?.levels.includes(data.effort)) effort.value=data.effort
+      await turns();restore()
     })
   }
   function update() {
     guard(async()=>{
       await call(edit.value,{title:name.value})
       if(edit.value==='rename') {title.value=name.value; edit.value=''}
-      else clear()
+      else {drafts.delete(id.value);clear();restore()}
     })
   }
   function send() {
     const message=draft.value.trim()
+    if(!validate()){error.value='有附件失效，请移除或重新添加。';return}
+    const sending=[...ctx.files.value]
+    const attachments=sending.map(f=>f.key)
     if (!online.value || busy.value || !message) return
     guard(async()=>{
       if (!id.value) {
         const data=await call<{id:string}>('new',{model:model.value})
         id.value=data.id; title.value=message.slice(0,60)
       }
+      if(sending.length)submitted.set(id.value+'|'+message+JSON.stringify(sending.map(({title,body})=>({title,body}))),sending)
       draft.value=''; running.value=true
       upsert({key:'sending',type:'userMessage',text:message})
       nextTick(resize); bottom(true)
       try {
-        const data=await call<{turn:string}>('send',{message,model:model.value})
+        const data=await call<{turn:string}>('send',{message,attachments,model:model.value,effort:effort.value})
+        attachments.forEach(k=>ctx.remove(k,true))
+        if(current.value) current.value.saved=effort.value
         if(running.value) turn.value=data.turn
       } catch(e) {
         rows.value=rows.value.filter(r=>r.key!=='sending')
@@ -189,14 +322,41 @@ function setup() {
     try {await call('answer',{key:q.key,choice})}
     catch(e) {error.value=(e as Error).message}
   }
+  const copyTimers=new WeakMap<HTMLButtonElement,number>()
   function copy(e:MouseEvent, value?:string) {
-    const button=(e.target as Element).closest('button')
+    const target=e.target as Element
+    const table=target.closest<HTMLElement>('[data-table]')?.dataset.table
+    if(table){
+      const [schema,name]=table.split('.')
+      void destination({schema,table:name},'打开 '+table)
+      return
+    }
+    const button=target.closest('button')
+    if(button?.hasAttribute('data-draft')){
+      const sql=button.closest('.snippet')?.querySelector('code')?.textContent
+      if(sql)void destination({sql},'新建 SQL 草稿')
+      return
+    }
     if(!button || (value==null && !button.hasAttribute('data-copy'))) return
     const text=value ?? button.closest('.snippet')?.querySelector('code')?.textContent
     if(!text) return
     const done=window.dbeaverChat(JSON.stringify({op:'copy',value:text}))
-    button.textContent=done?'已复制':'复制失败'
-    setTimeout(()=>button.textContent=value==null?'复制':'复制回答',1500)
+    const feedback=done?'已复制':'复制失败'
+    if(value==null)button.textContent=feedback
+    else {
+      button.dataset.state=done?'ok':'error'
+      button.title=feedback
+      button.setAttribute('aria-label',feedback)
+    }
+    window.clearTimeout(copyTimers.get(button))
+    copyTimers.set(button,window.setTimeout(()=>{
+      if(value==null)button.textContent='复制'
+      else {
+        delete button.dataset.state
+        button.title='复制回答'
+        button.setAttribute('aria-label','复制回答')
+      }
+    },1500))
   }
   function resize() {
     if(input.value) {
@@ -205,10 +365,33 @@ function setup() {
     }
   }
   function key(e:KeyboardEvent) {
+    if(e.key==='Escape' && running.value && !e.isComposing){e.preventDefault();void stop();return}
     if(e.key==='Enter' && !e.shiftKey && !e.isComposing && e.keyCode!==229) {e.preventDefault();send()}
   }
   function format(time:number) {return new Date(time*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}
+  function batches(tools:Row[]){
+    const map=new Map<string,Row[]>()
+    for(const row of tools){
+      if(!map.has(row.text))map.set(row.text,[])
+      map.get(row.text)!.push(row)
+    }
+    return Array.from(map.values())
+  }
+  function outstanding(tools:Row[]){
+    const failed=new Set<string>()
+    for(const row of tools){
+      if(row.status==='failed')failed.add(row.text)
+      if(row.status==='completed')failed.delete(row.text)
+    }
+    return failed.size>0
+  }
   onMounted(()=>{
+    const dock=document.querySelector('footer')!
+    new ResizeObserver(()=>{
+      document.documentElement.style.setProperty('--dock',dock.offsetHeight+'px')
+      bottom()
+    }).observe(dock)
+    window.setInterval(()=>{if(ctx.files.value.length)validate()},3000)
     let attempts=0
     const start=()=>{
       if(typeof window.dbeaverChat==='function') init()
@@ -217,7 +400,7 @@ function setup() {
     }
     start()
   })
-  return {online,loading,running,stopping,historyOpen,error,draft,title,model,models,rows,threads,approvals,
+  return {...ctx,batches,outstanding,chartBlock,fresh,restore,repeat,icon,paste,nav,navigate,scroll,bottom,away,filtered,searchText,detach,sent,drawLocal,plot,current,labels,effort,groups,online,loading,running,stopping,historyOpen,error,draft,title,model,models,rows,threads,approvals,
     id,turn,older,more,input,timeline,edit,name,busy,examples,markdown,clear,history,open,update,send,stop,answer,
     copy,key,resize,format,init,loadOlder:()=>guard(turns),use:(s:string)=>{draft.value=s;focus();nextTick(resize)}}
 }

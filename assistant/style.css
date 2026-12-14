@@ -10,7 +10,8 @@ button:not(:disabled):hover,select:hover,.selected{background:var(--pale);color:
 header,.bar,.edit,.error,aside div,.thread,.tool,.snippet>div,.author,.progress,.eyebrow{display:flex;align-items:center;gap:7px}
 header{padding:7px 12px;border-bottom:1px solid var(--line);gap:2px}
 .brand{display:flex;color:var(--blue)}
-svg{width:21px;height:21px}
+/* Keep icon sizing off the SVG viewport managed by ECharts. */
+.brand>svg{width:21px;height:21px}
 .icon,.submit{width:31px;height:31px;padding:6px;display:grid;place-items:center;flex-shrink:0}
 .icon svg,.submit svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .title,.thread span{text-overflow:ellipsis;overflow:hidden;white-space:nowrap;text-align:left;font-weight:600}
@@ -82,3 +83,82 @@ select{font-size:12px;max-width:58%;padding:4px;min-width:0}
 .approval button{margin:2px}
 @media(max-height:420px){.intro{margin:0}.intro p,.eyebrow{display:none}.examples{margin-top:6px}h1{margin:0;font-size:16px}header{padding:3px 10px}footer{padding-bottom:7px}}
 @media(max-width:320px){.readonly{display:none}.bar select{max-width:75%}}
+.calls{margin:7px 0;font-size:12px;color:var(--dim)}
+.calls summary{cursor:pointer;background:var(--pale);border-radius:6px;padding:5px 9px}
+.calls summary span,.tool.failed small{color:#a23923}
+.tool.failed{border-left-color:#b54127;background:#fff6f4}
+.tool small{width:100%;font-size:12px}
+.markdown table{width:max-content;min-width:100%}
+.markdown th,.markdown td{white-space:nowrap;overflow-wrap:normal}
+.markdown td{max-width:36em;white-space:normal;word-break:keep-all}
+.markdown td code{white-space:nowrap}
+.snippet>.diagram{display:block;overflow:auto;background:white;padding:10px}
+.snippet>.diagram[hidden]{display:none}
+.diagram svg{display:block;width:100%;height:auto;margin:auto}
+.diagram.zoom svg{width:180%;max-width:none!important}
+.snippet>div:first-child span{margin-right:auto}
+.bar{gap:3px}
+.bar select{max-width:42%}
+@media(max-width:440px){.readonly{display:none}}
+.picker,.preview,.chips{max-height:26vh;overflow:auto;border-bottom:1px solid var(--line);padding:6px;font-size:12px}
+.chips,.chips span,.search,.hit{display:flex;gap:4px;align-items:center}
+.chips,.search,.hit{flex-wrap:wrap}
+.chips span{border-radius:8px;background:#edf4ff;color:var(--blue);max-width:100%}
+.chips button,.hit button{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 6px}
+.chips button:first-child{min-width:0}
+.search input,.search select,.settings select,.settings input{border:1px solid var(--line);padding:4px;min-width:64px;width:24%;border-radius:6px}
+.hit button{max-width:48%;text-align:left;color:var(--blue)}
+.preview pre,.userMessage pre{white-space:pre-wrap;word-break:break-word;font-size:12px}
+.bar select{min-width:0;flex-shrink:1}
+footer{max-height:65vh;overflow:auto}
+.snippet>div:first-child,.snippet>.settings{flex-wrap:wrap;gap:4px}
+.snippet>.plot{display:block;height:330px;background:white;padding:0}
+.snippet small{display:block;color:var(--dim);padding:4px 12px}
+.snippet.expanded{position:fixed;inset:0;z-index:50;margin:0;background:white;overflow:auto}
+.snippet.expanded>.plot{height:calc(100vh - 145px)}
+.snippet.expanded>.diagram{height:calc(100vh - 64px)}
+.snippet.expanded>.diagram svg{max-width:none!important}
+.snippet pre[hidden]{display:none}
+.localplot{margin-top:12px}
+.turnActions{display:flex;justify-content:flex-end;gap:6px;margin:-6px 0 4px;font-size:12px;color:var(--dim)}
+.turnActions button{padding:2px 5px}
+.jump{display:block;margin:0 auto 6px;background:var(--pale);color:var(--blue);font-size:12px}
+.dbref{display:inline;padding:0 3px;font:13px monospace;color:var(--blue);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
+.find{width:100%;margin:8px 0;border:1px solid var(--line);padding:6px 10px;border-radius:8px}
+.chips .invalid{color:#ba3927;text-decoration:line-through}
+@media(prefers-color-scheme:dark){
+ :root{color-scheme:dark;--ink:#e2e8f2;--blue:#91bff8;--line:#414955;--dim:#afbed0;--pale:#293342}
+ body,.composer,.examples button,.approval button,textarea,select,input,.snippet,.snippet.expanded,.markdown pre,.markdown code,.markdown td{background:#1f232a;color:var(--ink)}
+ .userMessage,.chips span,.tool,.calls summary,.snippet>div:first-child,.snippet>.settings,.markdown th,.markdown tr:nth-child(even) td{background:#293648;color:var(--ink)}
+ .error,.approval{background:#453728;color:#ffe1ad}
+ .tool.failed span,.chips .invalid{color:#ff9c8a}
+ .tool span,.online{color:#72d9af}
+ .hljs-keyword,.hljs-built_in{color:#9acaff}.hljs-string{color:#96dfae}
+ .snippet>.diagram,.snippet>.plot{background:white;color:#202630}
+}
+@media(prefers-color-scheme:dark){
+ .tool.failed{background:#432929}
+ .hljs-operator,.hljs-number,.hljs-type,.hljs-literal{color:#d7abff}
+}
+
+#app{position:relative;--surface:white}
+footer{position:absolute;inset:auto 0 0;background:transparent;pointer-events:none}
+footer>*{pointer-events:auto;background:var(--surface)}
+.composer{box-shadow:0 3px 14px #19263818}
+.flow{padding-bottom:calc(var(--dock,130px) + 20px)}
+.jump{position:absolute;bottom:calc(var(--dock,130px) + 4px);left:50%;transform:translateX(-50%);margin:0;padding:0;width:32px;height:32px;border-radius:50%;font-size:19px;background:var(--surface);color:var(--ink);border:1px solid var(--line);box-shadow:0 2px 8px #19263820}
+.turnActions button{font-size:16px;line-height:20px}
+@media(hover:hover){.turnActions{opacity:0}.userMessage:hover+.turnActions,.turnActions:hover,.turnActions:focus-within{opacity:1}}
+.batch.single>summary,.snippet>.settings[hidden]{display:none}
+.batch:not(.single)>summary{margin:3px 0;background:transparent;overflow-wrap:anywhere}
+select.exports{color:var(--blue);width:auto;flex:none}
+.snippet>.settings{align-items:end;gap:8px;padding:4px 9px 9px}
+.settings label{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;flex:1 1 134px;min-width:0}
+.settings label:first-child{flex:0 1 98px}
+.settings label select{width:100%;min-width:0;max-width:100%;height:28px;overflow:hidden;text-overflow:ellipsis}
+.settings input{flex:1 1 120px;height:28px}
+.copy svg:not(:first-child),.copy[data-state] svg:first-child{display:none}
+.copy[data-state="ok"] svg:nth-child(2){display:block;color:#208559}
+.copy[data-state="error"] svg:last-child{display:block;color:#c04a30}
+.snippet>div:first-child span{min-width:0;overflow-wrap:anywhere}
+@media(prefers-color-scheme:dark){#app{--surface:#1f232a}}

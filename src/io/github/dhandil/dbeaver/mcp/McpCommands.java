@@ -164,15 +164,15 @@ public final class McpCommands {
             Composite area = (Composite) super.createDialogArea(parent);
             var status = new Label(area, SWT.WRAP);
             status.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
-            var table = new Table(area, SWT.BORDER | SWT.FULL_SELECTION | SWT.V_SCROLL);
+            var table = new Table(area, SWT.BORDER | SWT.FULL_SELECTION | SWT.V_SCROLL | SWT.H_SCROLL);
             table.setHeaderVisible(true);
             table.setLinesVisible(true);
             var layout = new GridData(SWT.FILL, SWT.FILL, true, true);
-            layout.widthHint = 580;
+            layout.widthHint = 920;
             layout.heightHint = 270;
             table.setLayoutData(layout);
-            String[] headers = {"时间", "工具", "结果", "耗时"};
-            int[] widths = {100, 240, 95, 95};
+            String[] headers = {"时间", "工具", "结果", "耗时", "请求 B", "响应 B", "估算 Token", "缓存", "数据库 ms", "历史重复"};
+            int[] widths = {82, 185, 62, 85, 72, 72, 100, 60, 95, 80};
             for (int i = 0; i < headers.length; i++) {
                 var column = new TableColumn(table, SWT.LEFT);
                 column.setText(headers[i]);
@@ -192,14 +192,17 @@ public final class McpCommands {
                         status.setText("只读 MCP 插件未启动。");
                         return;
                     }
-                    status.setText(plugin.statusText());
                     var snapshot = plugin.audit().snapshot();
+                    long failures = snapshot.stream().filter(row -> !row.success()).count();
+                    status.setText(plugin.statusText() + (snapshot.isEmpty() ? "" :
+                        String.format("%n最近 %d 次调用，失败 %d 次（%.1f%%）", snapshot.size(), failures, 100.0 * failures / snapshot.size())));
                     if (!snapshot.equals(rendered)) {
                         table.removeAll();
                         for (var row : snapshot) {
                             new TableItem(table, SWT.NONE).setText(new String[]{
                                 timeFormat.format(java.time.Instant.parse(row.time())), row.tool(),
-                                row.success() ? "成功" : "失败", row.elapsedMs() + " 毫秒"});
+                                row.success() ? "成功" : "失败", row.elapsedMs() + " 毫秒", ""+row.inputBytes(), ""+row.outputBytes(),
+                                ""+row.estimatedTokens(), row.cacheHit()?"命中":"—", ""+row.databaseMs(), ""+row.duplicates()});
                         }
                         rendered = snapshot;
                     }

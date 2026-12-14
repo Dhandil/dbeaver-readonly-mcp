@@ -284,7 +284,7 @@ final class WorkbenchTools {
         return text;
     }
 
-    private static boolean privateField(String name) {
+    static boolean privateField(String name) {
         return name != null && PRIVATE_FIELD.matcher(name).find();
     }
 
@@ -388,6 +388,12 @@ final class WorkbenchTools {
             found.add(new OpenResult(resultIds.computeIfAbsent(controller, ignored -> java.util.UUID.randomUUID().toString()), editor, controller));
         }
         return found;
+    }
+
+    Attachments.Task resultAttachment(String id) {
+        return results().stream().filter(result -> result.id().equals(id)).findFirst()
+            .map(result -> Attachments.editor(result.editor(), "result"))
+            .orElseThrow(() -> new McpFailure("该结果已关闭或发生变化，请重新选择。"));
     }
 
     Object openResults() {

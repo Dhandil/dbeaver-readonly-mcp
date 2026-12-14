@@ -15,6 +15,7 @@ final class CodexRpc implements AutoCloseable {
     private final AtomicInteger sequence = new AtomicInteger();
     private final Map<Integer, CompletableFuture<JsonObject>> requests = new ConcurrentHashMap<>();
     private final Consumer<JsonObject> events;
+    final String owner = UUID.randomUUID().toString();
     private volatile Process process;
     private volatile boolean closed;
     private BufferedWriter writer;
@@ -60,7 +61,10 @@ final class CodexRpc implements AutoCloseable {
             if (list.waitFor() != 0) throw new IOException();
             for (var server : servers) {
                 String name = text(server.getAsJsonObject(), "name");
-                if ("dbeaver-readonly".equals(name)) continue;
+                if ("dbeaver-readonly".equals(name)) {
+                    args.addAll(List.of("-c", "mcp_servers.dbeaver-readonly.env.DBEAVER_CHAT_OWNER=\"" + owner + "\""));
+                    continue;
+                }
                 if (!name.matches("[a-zA-Z0-9_-]+")) throw new McpFailure("无法隔离其他 MCP 服务，请检查服务名称。");
                 args.addAll(List.of("-c", "mcp_servers." + name + ".enabled=false"));
             }
@@ -78,7 +82,7 @@ final class CodexRpc implements AutoCloseable {
         }
         writer = process.outputWriter(StandardCharsets.UTF_8);
         Thread.ofVirtual().name("Codex stdio").start(this::read);
-        call("initialize", object("clientInfo", object("name", "dbeaver_codex", "title", "DBeaver Codex", "version", "0.6.1"),
+        call("initialize", object("clientInfo", object("name", "dbeaver_codex", "title", "DBeaver Codex", "version", "0.11.1"),
             "capabilities", object("experimentalApi", true)));
         write(object("method", "initialized"));
     }

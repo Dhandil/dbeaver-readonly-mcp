@@ -230,8 +230,7 @@ public final class Smoke {
 
     private static Object fakeTool(String name, JsonObject arguments) {
         return switch (name) {
-            case "get_service_status" -> Map.of("running", true);
-            case "list_connections" -> List.of(Map.of("name", "隔离测试", "database", "DM8"));
+            case "get_database_context" -> List.of(Map.of("name", "隔离测试", "database", "DM8"));
             case "run_query" -> {
                 String sql = ReadOnlySql.validate(DatabaseTools.requiredText(arguments, "sql", 16_000));
                 if (sql.contains("SLOW")) {

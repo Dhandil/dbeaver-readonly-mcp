@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+const css=readFileSync('assistant/style.css','utf8').replace(/\/\*[\s\S]*?\*\//g,'')
+assert.doesNotMatch(css,/(?:^|[},])\s*svg\s*\{[^}]*(?:width|height)\s*:/i,'全局 SVG 尺寸会裁剪图表')
 import {build} from '../assistant/node_modules/esbuild/lib/main.js'
 const result=await build({entryPoints:['assistant/markdown.ts'],bundle:true,write:false,format:'esm'})
 const {markdown}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].contents).toString('base64'))
@@ -9,3 +12,10 @@ const text=markdown('**安全** <script>alert(1)</script>\n![图片](https://exa
 assert.match(text,/<strong>安全<\/strong>/)
 assert.doesNotMatch(text,/<script|<img|<a\s/i)
 console.log('通过 Markdown、SQL 高亮和远程内容过滤测试。')
+assert.match(markdown('```mermaid\nflowchart LR\nA --> B\n```'), /data-graph/)
+assert.doesNotMatch(code, /data-graph/)
+assert.match(markdown('```chart\n{"type":"bar"}\n```'),/data-chart/)
+assert.doesNotMatch(markdown('```chart\n<script>bad()</script>\n```'),/<script>/)
+assert.match(code,/data-draft/)
+assert.match(markdown('`SCHEMA.TABLE_NAME`'),/data-table="SCHEMA.TABLE_NAME"/)
+assert.doesNotMatch(markdown('`bad.table;drop`'),/data-table/)

@@ -148,7 +148,7 @@ final class SocketServer implements AutoCloseable {
         try (client) {
             String request = readLine(client);
             var reply = new java.util.HashMap<>(dispatch(request));
-            reply.put("protocol", 4);
+            reply.put("protocol", 5);
             byte[] response = (JSON.toJson(reply) + "\n").getBytes(StandardCharsets.UTF_8);
             ByteBuffer bytes = ByteBuffer.wrap(response);
             while (bytes.hasRemaining()) {
@@ -208,8 +208,14 @@ final class SocketServer implements AutoCloseable {
         }
     }
 
+    private static Map<String,Object> measured(Map<String,Object> response) {
+        AuditLog.current.get().output = JSON.toJson(response).getBytes(StandardCharsets.UTF_8).length;
+        return response;
+    }
+
     private Map<String, Object> dispatch(String request) {
         long started = System.nanoTime();
+        AuditLog.begin(request);
         String name = null;
         boolean success = false;
         boolean admitted = false;
@@ -219,27 +225,28 @@ final class SocketServer implements AutoCloseable {
                 throw new McpFailure("MCP 请求参数无效。");
             }
             name = DatabaseTools.requiredText(call, "name", 40);
-            if (!java.util.Set.of("get_service_status", "get_query_status", "cancel_query").contains(name)) {
+            if (!java.util.Set.of("get_database_context", "get_query_status", "cancel_query").contains(name)) {
                 admitted = ordinaryRequests.tryAcquire();
                 if (!admitted) throw new McpFailure("MCP 在途请求已达上限，请稍后重试。");
             }
             var response = Map.of("data", tools.call(name, call.getAsJsonObject("arguments")));
+            var measuredResponse = measured(response);
             success = true;
-            return response;
+            return measuredResponse;
         } catch (McpFailure error) {
-            return Map.of("error", error.getMessage());
+            return measured(Map.of("error", error.getMessage()));
         } catch (SQLException error) {
-            return Map.of("error", "达梦查询未完成（数据库错误码 " + error.getErrorCode()
+            return measured(Map.of("error", "达梦查询未完成（数据库错误码 " + error.getErrorCode()
                 + "）。" + (error.getCause() instanceof SQLException && error.getErrorCode() == 0
-                    ? "请检查只读事务是否可用。" : "请在 DBeaver 核对 SQL 和权限。"));
+                    ? "请检查只读事务是否可用。" : "请在 DBeaver 核对 SQL 和权限。")));
         } catch (DBException error) {
-            return Map.of("error", "达梦连接或查询未完成。请在 DBeaver 检查连接与认证状态。");
+            return measured(Map.of("error", "达梦连接或查询未完成。请在 DBeaver 检查连接与认证状态。"));
         } catch (RuntimeException error) {
-            return Map.of("error", "MCP 请求格式无效，或者插件无法处理这次调用。");
+            return measured(Map.of("error", "MCP 请求格式无效，或者插件无法处理这次调用。"));
         } catch (VirtualMachineError error) {
             throw error;
         } catch (Error error) {
-            return Map.of("error", "插件无法处理这次调用，请确认 DBeaver 版本与插件匹配。");
+            return measured(Map.of("error", "插件无法处理这次调用，请确认 DBeaver 版本与插件匹配。"));
         } finally {
             if (admitted) ordinaryRequests.release();
             audit.add(name, success, started);

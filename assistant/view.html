@@ -3,7 +3,7 @@
   <button class="title" :disabled="!id || busy || !online || historyOpen" @click="name=title;edit='rename'" title="重命名会话">{{title || 'Codex 助手'}}</button>
   <button class="icon" v-if="id && online && !historyOpen" title="归档当前会话" aria-label="归档当前会话" :disabled="busy" @click="edit='archive'"><svg viewBox="0 0 24 24"><path d="M3 4h18v4H3zM5 8v12h14V8m-9 4h4"/></svg></button>
   <button class="icon" :class="{selected:historyOpen}" aria-label="历史会话" title="历史会话" :disabled="!online||busy" @click="historyOpen ? historyOpen=false : history()"><svg viewBox="0 0 24 24"><path d="M3 4v5h5M3 9a9 9 0 1 1 1 8M12 7v5l4 2"/></svg></button>
-  <button class="icon" aria-label="新建会话" title="新建会话" :disabled="!online||busy" @click="clear"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></button>
+  <button class="icon" aria-label="新建会话" title="新建会话" :disabled="!online||busy" @click="fresh"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></button>
 </header>
 <div v-if="error" class="error" role="alert">{{error}}
   <button v-if="!online" :disabled="loading" @click="init">重新连接</button>
@@ -17,12 +17,14 @@
 </div>
 <aside v-if="historyOpen">
   <div><strong>历史会话</strong><button @click="historyOpen=false">返回</button></div>
-  <button class="thread" v-for="t in threads" :class="{selected:t.id===id}" :key="t.id" @click="open(t)" :disabled="loading"><span>{{t.title || '未命名会话'}}</span><time>{{format(t.time)}}</time></button>
+  <input v-model="searchText" class="find" type="search" placeholder="搜索会话标题" @keydown.enter="more&&history(true,true)">
+  <p v-if="threads.length&&!filtered.length&&!loading">未找到匹配项{{more?'，可加载更多历史记录':''}}</p>
+  <button class="thread" v-for="t in filtered" :class="{selected:t.id===id}" :key="t.id" @click="open(t)" :disabled="loading"><span>{{t.title || '未命名会话'}}</span><time>{{format(t.time)}}</time></button>
   <p v-if="!threads.length && !loading">还没有助手会话</p>
-  <button v-if="more" class="more" @click="history(true)" :disabled="loading">查看更多</button>
+  <button v-if="more" class="more" @click="history(true,!!searchText)" :disabled="loading">{{searchText?'搜索其余历史':'查看更多'}}</button>
   <p v-if="loading">正在读取会话…</p>
 </aside>
-<main v-show="!historyOpen" ref="timeline" role="log">
+<main v-show="!historyOpen" ref="timeline" @scroll="scroll" role="log">
   <div class="flow">
     <button class="more" v-if="older" @click="loadOlder" :disabled="busy">加载更早的消息</button>
     <div v-if="!rows.length && !id" class="intro">
@@ -31,31 +33,75 @@
       <p>可以从已授权的连接、当前结果或 SQL 报错开始。</p>
       <div class="examples"><button v-for="s in examples" :key="s" :disabled="!online" @click="use(s)">{{s}} <span>↗</span></button></div>
     </div>
-    <article v-for="row in rows" :key="row.key" :class="row.type">
-      <template v-if="row.type==='agentMessage' && row.text">
-        <div class="author"><i></i>Codex</div>
-        <div class="markdown" v-memo="[row.text]" v-html="markdown(row.text)" @click="copy($event)"></div>
-        <button v-if="!running" class="copy" @click="copy($event,row.text)">复制回答</button>
-      </template>
-      <div v-else-if="row.type==='mcpToolCall'" class="tool" :class="row.status">
-        <span>{{row.status==='completed'?'✓ 已完成':row.status==='failed'?'× 失败':'调用中'}}</span><code>{{row.text}}</code>
-        <time v-if="row.duration!=null">{{row.duration}} ms</time>
+    <section v-for="(group,index) in groups" :key="group.key">
+      <article v-if="group.user" class="userMessage">{{sent(group.user.text).message}}<details v-for="(file,i) in sent(group.user.text).items" :key="i"><summary>{{file.title}}</summary><pre>{{file.body}}</pre></details></article>
+      <div class="turnActions" v-if="group.user&&!busy&&group.user.key!=='sending'">
+        <button title="编辑提问" aria-label="编辑提问" @click="repeat(group.user)">✎</button>
+        <button aria-label="重新生成" title="重新生成，保留原回答" @click="repeat(group.user,true)">↻</button>
       </div>
-      <template v-else>{{row.text}}</template>
-    </article>
+      <div class="author"><i></i>Codex</div>
+      <details v-if="group.tools.length" class="calls" :open="outstanding(group.tools)">
+        <summary>工具调用 {{group.tools.length}} 次 · 成功 {{group.tools.filter(t=>t.status==='completed').length}}
+          <span v-if="group.tools.some(t=>t.status==='failed')"> · 失败 {{group.tools.filter(t=>t.status==='failed').length}} {{outstanding(group.tools)?'':'（同名工具后续成功）'}}</span>
+          <span v-if="group.tools.some(t=>t.status==='inProgress')"> · 进行中</span>
+        </summary>
+        <details v-for="batch in batches(group.tools)" :key="batch[0].key" class="batch" :class="{single:batch.length===1}" :open="batch.length===1||outstanding(batch)">
+        <summary>{{batch[0].text}} × {{batch.length}} <span v-if="batch.some(r=>r.status==='failed')">有失败记录</span></summary>
+        <div v-for="row in batch" :key="row.key" class="tool" :class="row.status">
+          <span>{{row.status==='completed'?'✓ 已完成':row.status==='failed'?'× 失败':'调用中'}}</span>
+          <code>{{row.text}}</code><time v-if="row.duration!=null">{{row.duration}} ms</time>
+          <button v-if="row.source" @click="drawLocal(row.source)">绘图</button>
+          <small v-if="row.reason">{{row.reason}}</small>
+        </div>
+        </details>
+      </details>
+      <template v-for="t in group.tools" :key="'plot'+t.key">
+        <div v-for="(spec,i) in t.charts" :key="i" class="markdown" v-html="chartBlock(spec)" @click="copy($event)"></div>
+      </template>
+      <article v-for="row in group.items" :key="row.key" :class="row.type">
+        <div v-if="row.type==='agentMessage'" class="markdown" v-html="markdown(row.text)" @click="copy($event)"></div>
+        <template v-else>{{row.text}}</template>
+      </article>
+      <button v-if="group.last && (!running || index<groups.length-1)" class="icon copy" title="复制回答" aria-label="复制回答" @click="copy($event,group.last.text)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg>
+      </button>
+    </section>
+    <section v-if="plot" class="localplot"><button @click="plot=''">关闭本地图表 ×</button><div class="markdown" v-html="markdown(plot)" @click="copy($event)"></div></section>
     <div class="progress" v-if="(running || loading) && !approvals.length"><i></i>{{stopping?'正在停止':running?'正在生成':online?'正在加载':'正在连接 Codex'}}</div>
   </div>
 </main>
+<button v-show="away&&!historyOpen" class="jump" title="回到底部" aria-label="回到底部" @click="bottom(true)">↓</button>
 <footer v-show="!historyOpen">
+  <div v-if="nav" class="picker">{{nav.label}} · 选择连接
+    <button v-for="s in nav.options" :key="s.id" @click="navigate(s.id)">{{s.label}}</button>
+    <button @click="nav=undefined">取消</button>
+  </div>
   <section v-for="q in approvals" :key="q.key" class="approval"><strong>需要你的确认</strong>
     <p>{{q.prompt}}</p><button v-for="choice in q.choices" :key="choice" @click="answer(q,choice)">{{choice}}</button>
   </section>
-  <div class="composer">
-    <textarea rows="1" maxlength="32000" ref="input" aria-label="消息" placeholder="询问 Codex，Shift + Enter 换行" :readonly="loading" v-model="draft" @input="resize" @keydown="key"></textarea>
+  <div class="composer" @dragover.prevent @drop.prevent>
+    <div v-if="files.length" class="chips">
+      <span v-for="file in files" :key="file.key">
+        <button :class="{invalid:file.invalid}" :title="file.title+'\n'+file.body.slice(0,240)" @click="preview=preview===file?undefined:file">{{icon(file.title)}} {{file.title}} {{file.invalid?'· 已失效':''}}</button>
+        <button v-if="file.chart" @click="drawLocal(file.key)">绘图</button>
+        <button @click="detach(file.key)" aria-label="移除附件">×</button>
+      </span>
+      <button v-if="files.length>1" @click="detach()">清空</button>
+    </div>
+    <section v-if="preview" class="preview"><strong>将发送的上下文 · {{preview.title}}</strong>
+      <button @click="preview=undefined">收起</button><pre>{{preview.body}}</pre>
+    </section>
+    <textarea @paste="paste" rows="1" maxlength="32000" ref="input" aria-label="消息" placeholder="询问 Codex，右键添加上下文，Shift + Enter 换行" :readonly="loading" v-model="draft" @input="resize" @keydown="key"></textarea>
     <div class="bar">
       <select v-model="model" aria-label="选择模型" :disabled="busy||!online">
         <option v-if="!models.length" value="">默认模型</option>
         <option v-for="m in models" :key="m.id" :value="m.id">{{m.label||m.id}}</option>
+      </select>
+      <select v-if="current?.levels.length" v-model="effort" aria-label="思考强度" title="思考强度" :disabled="busy||!online">
+        <option value="">思考 · 默认</option>
+        <option v-for="l in current.levels" :key="l" :value="l">思考 · {{labels[l]||l}}</option>
       </select>
       <span class="readonly" title="仅使用已授权的只读数据库工具">只读 MCP</span>
       <button v-if="running" class="submit stop" :disabled="!turn || stopping" @click="stop" title="停止生成" aria-label="停止生成"><b></b></button>

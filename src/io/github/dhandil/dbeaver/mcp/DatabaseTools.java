@@ -30,18 +30,6 @@ final class DatabaseTools implements SocketServer.Tools {
         WHERE OBJECT_TYPE IN ('TABLE', 'VIEW')
         ORDER BY OWNER
         """;
-    private static final String LIST_TABLES = """
-        SELECT TABLE_NAME, 'TABLE' AS OBJECT_TYPE FROM ALL_TABLES WHERE OWNER = ?
-        UNION ALL
-        SELECT VIEW_NAME AS TABLE_NAME, 'VIEW' AS OBJECT_TYPE FROM ALL_VIEWS WHERE OWNER = ?
-        ORDER BY 1
-        """;
-    private static final String DESCRIBE_TABLE = """
-        SELECT COLUMN_ID, COLUMN_NAME, DATA_TYPE, DATA_LENGTH, DATA_PRECISION, DATA_SCALE, NULLABLE
-        FROM ALL_TAB_COLUMNS
-        WHERE OWNER = ? AND TABLE_NAME = ?
-        ORDER BY COLUMN_ID
-        """;
     private static final Gson JSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
     private static final int MAX_RESULT_BYTES = 180_000;
     private static final int MAX_CELL_LENGTH = 1_000;
@@ -49,7 +37,7 @@ final class DatabaseTools implements SocketServer.Tools {
     private static final int MAX_CONCURRENT_SESSIONS = 4;
 
     record Results(List<String> columns, List<List<String>> rows, boolean truncated) {}
-    record Preview(String connection, String sql, Instant time, Results results) {}
+    record Preview(String chartId, String connection, String sql, Instant time, Results results) {}
 
     final DBPDataSourceContainer container;
     private final WorkbenchTools workbench;
@@ -70,6 +58,10 @@ final class DatabaseTools implements SocketServer.Tools {
     static boolean available(DBPDataSourceContainer container) {
         return container.getDriver() != null && "dameng".equals(container.getDriver().getProviderId());
     }
+
+    final String contextId = java.util.UUID.randomUUID().toString();
+
+    boolean owns(DBPDataSourceContainer profile) { return !stopped && container == profile; }
 
     String connectionName() {
         return WorkbenchTools.connectionLabel(container);
@@ -128,35 +120,21 @@ final class DatabaseTools implements SocketServer.Tools {
     public Object call(String tool, JsonObject arguments) throws DBException, SQLException {
         checkProfile();
         return switch (tool) {
-            case "get_service_status" -> status();
-            case "get_call_log" -> audit.snapshot();
             case "connect_database" -> connect();
-            case "get_active_editor" -> workbench.activeEditor();
-            case "get_active_result" -> workbench.activeResult();
-            case "get_last_sql_error" -> workbench.lastError();
+            case "get_workspace_context" -> workspace(arguments);
             case "open_sql_draft" -> workbench.openDraft(ReadOnlySql.validate(requiredText(arguments, "sql", 16_000)));
-            case "list_connections" -> List.of(Map.of("name", connectionName(), "database", "DM8",
-                "connected", connected()));
-            case "list_schemas" -> read(LIST_SCHEMAS, List.of(), rowLimit(arguments));
-            case "list_tables" -> {
-                String schema = requiredText(arguments, "schema", 128);
-                yield read(LIST_TABLES, List.of(schema, schema), rowLimit(arguments));
-            }
-            case "describe_table" -> {
-                String schema = requiredText(arguments, "schema", 128);
-                String table = requiredText(arguments, "table", 128);
-                yield read(DESCRIBE_TABLE, List.of(schema, table), rowLimit(arguments));
-            }
-            case "run_query" -> execute(arguments);
-            case "start_query" -> startQuery(arguments);
+            case "search_objects", "get_table_info" -> metadata.load(tool,arguments);
+            case "run_query" -> switch (arguments.has("mode") ? requiredText(arguments,"mode",16) : "auto") {
+                case "sync" -> ownedQuery(arguments,false,false);
+                case "auto", "background" -> ownedQuery(arguments,true,false);
+                default -> throw new McpFailure("查询模式无效。");
+            };
             case "get_query_status" -> queryStatus(arguments);
             case "cancel_query" -> cancelQuery(arguments);
-            case "table_details" -> tableDetails(arguments);
-            case "find_objects" -> findObjects(arguments);
+            case "count_records" -> ownedQuery(arguments, false, true);
             case "open_table" -> openTable(arguments);
             case "list_sql_history" -> workbench.history();
             case "focus_sql_history" -> workbench.focusHistory(requiredText(arguments, "execution_id", 80));
-            case "list_open_results" -> workbench.openResults();
             case "compare_results" -> workbench.compare(arguments);
             case "export_current_result" -> workbench.export(arguments);
             case "get_export_status" -> workbench.exportStatus();
@@ -164,16 +142,24 @@ final class DatabaseTools implements SocketServer.Tools {
         };
     }
 
-    private Results findObjects(JsonObject args) throws SQLException, DBException {
-        String schema = requiredText(args, "schema", 128);
-        String term = requiredText(args, "keyword", 128).toUpperCase(java.util.Locale.ROOT);
-        String pattern = "%" + term.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
-        return read("""
-            SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE FROM ALL_TAB_COLUMNS
-            WHERE OWNER = ? AND (UPPER(TABLE_NAME) LIKE ? ESCAPE '!' OR UPPER(COLUMN_NAME) LIKE ? ESCAPE '!')
-            ORDER BY TABLE_NAME, COLUMN_ID
-            """, List.of(schema, pattern, pattern), rowLimit(args));
+    final Metadata metadata = new Metadata(this);
+    Object lastError() { checkProfile(); return workbench.lastError(); }
+
+    private Object workspace(JsonObject args) {
+        var out = new java.util.LinkedHashMap<String,Object>();
+        for (String part : args.has("include") ? names(args,"include") : List.of("editor")) {
+            out.put(part,switch(part) {
+                case "editor" -> workbench.activeEditor();
+                case "result" -> workbench.activeResult();
+                case "error" -> workbench.lastError();
+                case "open_results" -> workbench.openResults();
+                default -> throw new McpFailure("未知工作区信息。");
+            });
+        }
+        return out;
     }
+
+    Results schemas() throws DBException,SQLException { return read(LIST_SCHEMAS,List.of(),200); }
 
     private Object openTable(JsonObject args) throws DBException {
         String schema = requiredText(args, "schema", 128);
@@ -269,27 +255,78 @@ final class DatabaseTools implements SocketServer.Tools {
         }
     }
 
-    private synchronized Object startQuery(JsonObject args) {
+    // A separate query set per assistant turn. Other clients have no owner token.
+    static final class TurnQueries {
+        private final java.util.Set<QueryJob> jobs = new java.util.HashSet<>();
+        private boolean stopped;
+        synchronized void add(QueryJob item) {
+            jobs.removeIf(j -> !j.running());
+            if (stopped) throw new McpFailure("本轮查询已停止。");
+            jobs.add(item);
+        }
+        synchronized void remove(QueryJob item) { jobs.remove(item); }
+        synchronized void cancel() {
+            stopped = true;
+            for (var item : jobs) if (item.requestCancel()) cancelStatement(item);
+        }
+    }
+    static final java.util.concurrent.ConcurrentMap<String, TurnQueries> turns = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private Object ownedQuery(JsonObject args, boolean background, boolean count) throws DBException, SQLException {
+        if (!args.has("_chat_owner")) return background ? startQuery(args, null) : count ? counts(args) : execute(args);
+        var group = turns.get(requiredText(args, "_chat_owner", 64));
+        if (group == null) throw new McpFailure("本轮助手查询已结束。");
+        if (background) return startQuery(args, group);
+        var item = new QueryJob();
+        group.add(item);
+        currentJob.set(item);
+        args.remove("_chat_owner");
+        try { return count ? counts(args) : execute(args); }
+        finally { currentJob.remove(); group.remove(item); }
+    }
+
+    private Object startQuery(JsonObject args, TurnQueries group) {
         ReadOnlySql.validate(requiredText(args, "sql", 16_000));
         rowLimit(args);
-        if (job != null && job.running()) throw new McpFailure("这条连接已有后台查询。");
         QueryJob next = new QueryJob();
-        job = next;
+        synchronized (this) {
+            checkProfile();
+            if (job != null && job.running()) throw new McpFailure("这条连接已有后台查询。");
+            if (group != null) group.add(next);
+            job = next;
+        }
+        var done = new java.util.concurrent.CompletableFuture<Map<String,Object>>();
+        var metrics = AuditLog.current.get();
         Thread.startVirtualThread(() -> {
+            if(metrics!=null)AuditLog.current.set(metrics);
             currentJob.set(next);
             try {
                 if (next.cancelRequested()) {
                     next.cancel();
                 } else {
-                    next.finish(execute(args));
+                    var result=execute(args);
+                    next.finish(result);
+                    done.complete(result);
                 }
             } catch (Throwable error) {
                 next.fail(next.cancelRequested(), error);
+                done.completeExceptionally(error);
             } finally {
+                done.complete(next.describe());
                 currentJob.remove();
+                AuditLog.current.remove();
             }
         });
-        return Map.of("query_id", next.id, "state", "running");
+        if(!"background".equals(CodexRpc.text(args,"mode"))) {
+            try { return done.get(1500,java.util.concurrent.TimeUnit.MILLISECONDS); }
+            catch(java.util.concurrent.TimeoutException waiting) { /* query continues */ }
+            catch(InterruptedException stopped) { Thread.currentThread().interrupt(); }
+            catch(java.util.concurrent.ExecutionException failed) {
+                if(failed.getCause() instanceof McpFailure reason) throw reason;
+                throw new McpFailure("查询未完成，请核对字段、授权和连接。");
+            }
+        }
+        return next.describe();
     }
 
     private synchronized QueryJob requireQuery(JsonObject args) {
@@ -321,25 +358,82 @@ final class DatabaseTools implements SocketServer.Tools {
         });
     }
 
-    private Object tableDetails(JsonObject args) throws DBException, SQLException {
+    Object tableDetails(JsonObject args) throws DBException, SQLException {
+        checkProfile();
         String schema = requiredText(args, "schema", 128);
         String table = requiredText(args, "table", 128);
-        return inReadOnly(connection -> {
-            var md = connection.getMetaData();
-            String escape = md.getSearchStringEscape();
-            String ownerPattern = exactPattern(schema, escape);
-            String tablePattern = exactPattern(table, escape);
-            try (var columns = md.getColumns(null, ownerPattern, tablePattern, "%");
-                 var primary = md.getPrimaryKeys(null, schema, table);
-                 var foreign = md.getImportedKeys(null, schema, table);
-                 var indexes = md.getIndexInfo(null, schema, table, false, true)) {
-                return Map.of(
-                    "columns", fields(columns, "COLUMN_NAME", "TYPE_NAME", "COLUMN_SIZE", "NULLABLE", "REMARKS"),
-                    "primary_keys", fields(primary, "PK_NAME", "COLUMN_NAME", "KEY_SEQ"),
-                    "foreign_keys", fields(foreign, "FK_NAME", "FKCOLUMN_NAME", "PKTABLE_SCHEM", "PKTABLE_NAME", "PKCOLUMN_NAME", "KEY_SEQ"),
-                    "indexes", fields(indexes, "INDEX_NAME", "COLUMN_NAME", "NON_UNIQUE", "ORDINAL_POSITION"));
-            }
+        var include = args.has("include") ? Metadata.strings(args,"include",5)
+            : List.of("columns","primary_keys","foreign_keys","indexes");
+        return inReadOnly(connection -> details(connection, schema, table, include));
+    }
+
+    private static List<String> names(JsonObject args, String key) {
+        if (!(args.get(key) instanceof com.google.gson.JsonArray values) || values.isEmpty() || values.size() > 6)
+            throw new McpFailure("请提供 1 至 6 个不同的名称。");
+        var items = new ArrayList<String>();
+        for (var value : values) {
+            if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()
+                || value.getAsString().isBlank() || value.getAsString().length() > 128 || items.contains(value.getAsString()))
+                throw new McpFailure("名称无效或重复。");
+            items.add(value.getAsString());
+        }
+        return items;
+    }
+
+    private static String identifier(String value) {
+        if (!value.matches("[A-Za-z_][A-Za-z0-9_]{0,127}") || WorkbenchTools.privateField(value))
+            throw new McpFailure("统计仅接受非敏感的普通标识符。");
+        return '"' + value + '"';
+    }
+
+    static String countSql(JsonObject args) {
+        if (!java.util.Set.of("schema","table","duplicate_by","connection_id").containsAll(args.keySet()))
+            throw new McpFailure("统计工具不接受额外查询条件。");
+        if (requiredText(args,"schema",128).toUpperCase(java.util.Locale.ROOT).startsWith("SYS"))
+            throw new McpFailure("不提供系统模式统计。");
+        String source = identifier(requiredText(args,"schema",128)) + "." + identifier(requiredText(args,"table",128));
+        if (!args.has("duplicate_by")) return "SELECT COUNT(*) FROM " + source;
+        String keys = names(args,"duplicate_by").stream().map(DatabaseTools::identifier)
+            .collect(java.util.stream.Collectors.joining(", "));
+        return "SELECT COALESCE(SUM(n),0), COUNT(CASE WHEN n>1 THEN 1 END), "
+            + "COALESCE(SUM(CASE WHEN n>1 THEN n ELSE 0 END),0) FROM "
+            + "(SELECT COUNT(*) n FROM " + source + " GROUP BY " + keys + ") grouped_rows";
+    }
+
+    private Object counts(JsonObject args) throws DBException, SQLException {
+        String sql = countSql(args);
+        var row = inReadOnly(connection -> {
+            var baseTable = query(connection, "SELECT 1 FROM ALL_TABLES WHERE OWNER=? AND TABLE_NAME=?",
+                List.of(args.get("schema").getAsString(), args.get("table").getAsString()), 1);
+            if (baseTable.rows().isEmpty()) throw new McpFailure("仅支持可见的普通表，请确认模式和表名大小写。");
+            return query(connection, sql, List.of(), 1).rows().getFirst();
         });
+        long total = Long.parseLong(row.getFirst());
+        if (!args.has("duplicate_by")) return Map.of("total_rows", total);
+        long groups = Long.parseLong(row.get(1)), affected = Long.parseLong(row.get(2));
+        return Map.of("total_rows", total, "duplicate_groups", groups,
+            "affected_rows", affected, "extra_rows", affected - groups);
+    }
+
+    private static Object details(Connection connection, String schema, String table, List<String> include) throws SQLException {
+        var md = connection.getMetaData();
+        var data = new java.util.LinkedHashMap<String,Object>();
+        if (include.contains("columns")) {
+            String escape = md.getSearchStringEscape();
+            try (var columns = md.getColumns(null, exactPattern(schema, escape), exactPattern(table, escape), "%")) {
+                data.put("columns", fields(columns, "COLUMN_NAME", "TYPE_NAME", "COLUMN_SIZE", "NULLABLE", "REMARKS"));
+            }
+        }
+        if (include.contains("primary_keys")) try (var keys = md.getPrimaryKeys(null, schema, table)) {
+            data.put("primary_keys", fields(keys, "PK_NAME", "COLUMN_NAME", "KEY_SEQ"));
+        }
+        if (include.contains("foreign_keys")) try (var keys = md.getImportedKeys(null, schema, table)) {
+            data.put("foreign_keys", fields(keys, "FK_NAME", "FKCOLUMN_NAME", "PKTABLE_SCHEM", "PKTABLE_NAME", "PKCOLUMN_NAME", "KEY_SEQ"));
+        }
+        if (include.contains("indexes")) try (var indexes = md.getIndexInfo(null, schema, table, false, true)) {
+            data.put("indexes", fields(indexes, "INDEX_NAME", "COLUMN_NAME", "NON_UNIQUE", "ORDINAL_POSITION"));
+        }
+        return data;
     }
 
     private static String exactPattern(String name, String escape) {
@@ -365,17 +459,23 @@ final class DatabaseTools implements SocketServer.Tools {
     private Map<String, Object> execute(JsonObject arguments) throws DBException, SQLException {
         String sql = ReadOnlySql.validate(requiredText(arguments, "sql", 16_000));
         Results result = read(sql, List.of(), rowLimit(arguments));
+        String chartId = java.util.UUID.randomUUID().toString();
         synchronized (this) {
             checkProfile();
             if (currentJob.get() != null && currentJob.get().cancelRequested()) throw new McpFailure("查询已取消。");
-            preview = new Preview(connectionName(), sql, Instant.now(), result);
+            preview = new Preview(chartId, connectionName(), sql, Instant.now(), result);
         }
         return Map.of("rows_loaded", result.rows().size(), "columns", result.columns().size(),
-            "truncated", result.truncated(), "preview_in_dbeaver", true);
+            "truncated", result.truncated(), "preview_in_dbeaver", true, "chart_id", chartId);
     }
 
     void start() {
         workbench.start();
+    }
+
+    Attachments.Task resultAttachment(String id) {
+        checkProfile();
+        return workbench.resultAttachment(id);
     }
 
     void shareResult(org.eclipse.swt.widgets.Shell shell) {
@@ -391,11 +491,12 @@ final class DatabaseTools implements SocketServer.Tools {
         if (job != null && job.requestCancel()) {
             cancelStatement(job);
         }
+        metadata.clear();
         preview = null;
         workbench.stop();
     }
 
-    private Results read(String sql, List<String> parameters, int maxRows) throws SQLException, DBException {
+    Results read(String sql, List<String> parameters, int maxRows) throws SQLException, DBException {
         return inReadOnly(connection -> query(connection, sql, parameters, maxRows));
     }
 
@@ -405,7 +506,8 @@ final class DatabaseTools implements SocketServer.Tools {
             throw new McpFailure("这条连接的并发查询已达上限，请稍后重试。");
         }
         try {
-            return inSession(operation);
+            long begin=System.nanoTime();
+            try { return inSession(operation); } finally {AuditLog.database(begin);}
         } finally {
             sessions.release();
         }
