@@ -1,4 +1,4 @@
-import {controls,charts} from './charts'
+import {controls,charts,loadLibrary} from './charts'
 import purify from 'dompurify'
 import type {Mermaid} from 'mermaid'
 declare global {interface Window {mermaid:Mermaid}}
@@ -6,7 +6,7 @@ let index=0
 export async function diagrams(root:HTMLElement) {
   charts(root)
   const blocks=root.querySelectorAll<HTMLElement>('section[data-graph]:not([data-loaded])')
-  if (!blocks.length) return
+  if (!blocks.length || !loadLibrary('mermaid')) return
   const lib=window.mermaid
   lib.initialize({startOnLoad:false, securityLevel:'strict',htmlLabels:false,
     flowchart:{htmlLabels:false},suppressErrorRendering:true,maxEdges:150,maxTextSize:20000})

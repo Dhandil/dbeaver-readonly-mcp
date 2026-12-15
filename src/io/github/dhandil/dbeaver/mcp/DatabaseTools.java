@@ -91,7 +91,10 @@ final class DatabaseTools implements SocketServer.Tools {
 
     private Map<String, Object> connect() throws DBException {
         checkProfile();
-        if (!connected() && !container.isConnecting()) {
+        if (!connected()) {
+            if (container.isConnecting()) {
+                throw new McpFailure("数据库正在连接，请勿重复发起连接。若长时间无响应，请在 DBeaver 中检查连接状态。");
+            }
             if (!container.isCredentialsSaved()) {
                 throw new McpFailure("DBeaver 中没有此连接的已保存凭据，请先在 DBeaver 中完成认证。");
             }
@@ -503,7 +506,7 @@ final class DatabaseTools implements SocketServer.Tools {
     /** Each query opens its own Dameng session, so the number in flight per connection stays bounded. */
     private <T> T inReadOnly(DamengReadOnly.Operation<T> operation) throws SQLException, DBException {
         if (!sessions.tryAcquire()) {
-            throw new McpFailure("这条连接的并发查询已达上限，请稍后重试。");
+            throw new McpFailure("这条连接的并发查询已达上限（4 个）。请检查未完成的查询和连接状态，勿连续重试。若长期无法恢复，请保存工作后重启 DBeaver。");
         }
         try {
             long begin=System.nanoTime();

@@ -67,52 +67,15 @@ DBeaver 只读 MCP（v0.4.0，仅达梦 DM8）的代码审查结论与处理状�
 
 ## 保留问题
 
-### `connect()` 在驱动阻塞期间无超时
+### 未解决：达梦驱动在连接或网络读取期间可能长期阻塞
 
-**现象**
+**2026-12-15 · 0.11.2 仅改善提示，底层风险仍在。**
 
-`DatabaseTools.connect()` 调用 `container.connect(new VoidProgressMonitor(), true, true)`。`VoidProgressMonitor` 不可取消、无超时。若 TCP 连接建立后数据库不回认证包（半开连接、实例假死、防火墙丢包），该调用会无限期阻塞。
-
-**后果**
-
-阻塞的线程会占住该连接的一个并发 slot（上限 4 个）。bridge 侧 35 秒超时后 Agent 收到错误，但插件侧线程仍挂着。连续重试 4 次后 4 个 slot 全部占满，该连接的所有工具开始返回「并发查询已达上限」，且不会自愈，只能重启 DBeaver。
-
-**已验证的事实**（来源：DBeaver `devel` 分支源码 + 达梦官方《DM JDBC 编程指南》）
-
-1. `DataSourceDescriptor.connect` 全流程只有两个 `monitor.isCanceled()` 检查点：驱动文件校验之后、连接建立之后。真正耗时的 `openDataSource` 期间没有检查点。
-2. DBeaver 在第二个检查点处有明确注释：`A driver may return successfully after ignoring interruption during initialization.` —— 官方承认驱动可能忽略中断。
-3. `JDBCExecutionContext.connect` 内没有任何 `monitor.isCanceled()`，也没有 `DriverManager.setLoginTimeout` 或 `Connection.setNetworkTimeout`。
-4. `DBPConnectionConfiguration` 没有 `connectTimeout` / `loginTimeout` / `socketTimeout` / `queryTimeout` / `networkTimeout` 任何字段，只有 `keepAliveInterval` / `closeIdleConnection` / `closeIdleInterval` 三个保活与空闲回收设置。连接超时完全依赖驱动属性。
-5. 达梦驱动支持的连接串属性（官方表 4.2）：
-
-   | 属性 | 含义 | 单位 | 默认值 |
-   | --- | --- | --- | --- |
-   | `connectTimeout` | 连接数据库超时 | 毫秒 | 5000（5 秒），`0` = 无限制 |
-   | `socketTimeout` | 网络通信链路超时 | 毫秒 | `0` = 不限制 |
-   | `sessionTimeout` | 会话超时 | 秒 | `0` = 暂未设置，`-1` = 无限制 |
-
-   **`loginTimeout` 不在达梦的属性表中**，网上连接池示例里的 `loginTimeout` 是 MySQL 驱动风格参数，达梦大概率忽略。
-
-**结论**
-
-- 自定义 monitor 超时的方案不可行：驱动阻塞期间没有任何代码会读取取消标志。
-- `connectTimeout` 默认已有 5 秒，TCP 握手阶段不会无限挂起。
-- 真正没有兜底的是 `socketTimeout` 默认 `0`（不限时），它覆盖登录认证与后续通信。
-
-**候选方案**
-
-| 方案 | 做法 | 代价 |
-| --- | --- | --- |
-| A | `connect_database` 校验 `socketTimeout`，为 `0` 或缺失则拒绝连接 | 破坏性变更：现存连接绝大多数是默认值，升级后需逐个补配置 |
-| B | `connect()` 放虚拟线程 + `future.get(20s)` 超时返回错误 | 悬挂线程仍占 slot，slot 耗尽问题依然存在，收益有限 |
-| C | 不改连接行为，README 写明建议配置 `socketTimeout`；`connect_database` 连接失败时在错误里附带提示（只提示，不拒绝） | 零风险，但耗尽问题仍然存在 |
-
-**当前决定**：保留问题，暂不修改。倾向方案 C。
-
-**补充说明**
-
-- `raw.githubusercontent.com` 在本环境不可直接抓取，源码通过 `cdn.jsdelivr.net/gh/dbeaver/dbeaver@devel/...` 读取。`devel` 分支与本地 26.3 可能有细微差异。
-- 有第三方资料称 `connectTimeout` 默认是 `0`，与官方文档的 `5000` 矛盾，建议以实测为准。
+- 主连接使用 `container.connect()`，查询还通过 `isolated.connect()` 创建独立会话。两处都可能等待驱动返回。SQL 的 15 秒执行超时不覆盖建连。
+- 直接调用 `connect_database` 占用普通请求名额（全局 8 个），不占每条连接的 4 个查询名额。检测到主连接正在建立时会提示等待。不能断言重试 4 次就会耗尽查询名额。
+- `inReadOnly()` 在建连前取得查询名额，在操作退出后释放。若 4 个独立会话都阻塞，后续需要查询名额的操作会被拒绝。驱动返回后可以恢复。
+- 桥接层的 35 秒是套接字等待超时，不会强制停止 Java 线程。手动重连也不保证释放已阻塞的独立会话。请勿连续重试，先检查网络、数据库和任务状态，长期无法恢复时保存工作后重启 DBeaver。
+- 本版未调整驱动属性、并发限制或取消机制。后续应在隔离环境验证认证无响应和独立会话阻塞时的资源回收，评估仅对 MCP 会话设置通信超时。达梦 [JDBC 指南表 4.2](https://eco.dameng.com/document/dm/zh-cn/pm/jdbc-rogramming-guide.html) 列出 socketTimeout 默认 0（无限制）。未在真实数据库上复现故障。
 
 ## 验证状态
 

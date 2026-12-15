@@ -22,6 +22,8 @@ declare global {
 function setup() {
   let sequence = 0
   const waiting = new Map<number, {resolve:(value:unknown)=>void, reject:(error:Error)=>void}>()
+  const modelsReady=ref(false), modelError=ref(''), historyLoading=ref(false), historyError=ref('')
+  let generation=0, historyAt=0, historyVersion=0
   const online = ref(false), loading = ref(false), running = ref(false), stopping = ref(false)
   const historyOpen = ref(false), error = ref(''), draft = ref(''), title = ref('')
   const model = ref(''), models = ref<Model[]>([]), rows = ref<Row[]>([])
@@ -129,6 +131,7 @@ function setup() {
     running.value=false; stopping.value=false; turn.value=''; approvals.value=[]
   }
   function disconnect() {
+    generation++; historyVersion++; historyLoading.value=false; modelsReady.value=false
     online.value=false
     end()
     error.value='Codex 已断开。重新连接后可从历史会话继续。'
@@ -148,6 +151,7 @@ function setup() {
       ctx.add((e as unknown as {items:typeof ctx.files.value}).items)
       historyOpen.value=false;focus();return
     }
+    if(e.event==='turn/completed')historyAt=0
     if (e.event==='disconnected') return disconnect()
     if (!id.value || e.id!==id.value) return
     if (e.event==='turn/started') { turn.value=e.turn; running.value=true; return }
@@ -226,34 +230,63 @@ function setup() {
     end(); id.value=''; title.value=''; rows.value=[]; older.value=''
     error.value=''; historyOpen.value=false; edit.value=''; draft.value=''; nextTick(resize); focus()
   }
-  function init() {
+  function selectModel(list:Model[],preferred:string){
+    models.value=list
+    model.value=list.find(m=>m.id===preferred)?.id || list.find(m=>m.default)?.id || list[0]?.id || ''
+  }
+  async function refreshModels(){
+    const epoch=generation
+    modelError.value=''
+    try{
+      const {models:list}=await call<{models:Model[]}>('models')
+      if(epoch!==generation)return
+      const level=effort.value, previousModel=model.value
+      selectModel(list,id.value?model.value:'')
+      if(id.value&&previousModel===model.value&&current.value?.levels.includes(level))effort.value=level
+      modelsReady.value=!!current.value
+    }catch(e){if(epoch===generation)modelError.value=(e as Error).message}
+  }
+  async function init() {
+    const epoch=++generation
     const unsent=draft.value,files=ctx.files.value
     ctx.files.value=[]
     clear(); draft.value=unsent;ctx.add(files)
-    guard(async()=>{
+    threads.value=[];more.value='';historyAt=0;historyVersion++
+    historyError.value='';historyLoading.value=false;modelsReady.value=false;modelError.value=''
+    try{
       const data=await call<{models:Model[]}>('init')
-      models.value=data.models
-      model.value=models.value.find(m=>m.default)?.id || models.value[0]?.id || ''
+      if(epoch!==generation)return
+      selectModel(data.models,'')
       online.value=true
-      focus()
-    })
+      void loadHistory()
+      void refreshModels()
+    }catch(e){if(epoch===generation)error.value=(e as Error).message}
   }
   function history(append=false,all=false) {
+    if(busy.value||!online.value)return
     if(!append)searchText.value=''
-    if (busy.value) return
     edit.value=''; historyOpen.value=true
-    guard(async()=>{
+    if(append||!historyAt||Date.now()-historyAt>15000)void loadHistory(append,all)
+  }
+  async function loadHistory(append=false,all=false){
+    if(historyLoading.value)return
+    const version=++historyVersion
+    historyLoading.value=true; historyError.value=''
+    try{
       const seen=new Set<string>()
       do {
         const cursor=append?more.value:''
         if(seen.has(cursor))break
         seen.add(cursor)
         const page=await call<{data:Thread[],next:string}>('history',{cursor})
+        if(version!==historyVersion)return
         threads.value=append?[...threads.value,...page.data]:page.data
         more.value=page.next
+        if(!append)historyAt=Date.now()
         append=true
       }while(all&&more.value&&historyOpen.value&&searchText.value)
-    })
+    }catch(e){if(version===historyVersion)historyError.value=(e as Error).message}
+    finally{if(version===historyVersion)historyLoading.value=false}
   }
   async function turns() {
     const el=timeline.value, height=el?.scrollHeight || 0
@@ -273,14 +306,17 @@ function setup() {
     guard(async()=>{
       const data=await call<{id:string,model:string,effort?:string}>('open',{id:thread.id})
       stash();clear(); id.value=data.id; title.value=thread.title
-      if (models.value.some(m=>m.id===data.model)) model.value=data.model
-      if(data.effort && current.value?.levels.includes(data.effort)) effort.value=data.effort
+      if (!modelsReady.value || models.value.some(m=>m.id===data.model)) model.value=data.model
+      if(data.effort && (!modelsReady.value || current.value?.levels.includes(data.effort))) effort.value=data.effort
       await turns();restore()
     })
   }
   function update() {
     guard(async()=>{
       await call(edit.value,{title:name.value})
+      historyAt=0
+      if(edit.value==='rename')threads.value=threads.value.map(t=>t.id===id.value?{...t,title:name.value}:t)
+      else threads.value=threads.value.filter(t=>t.id!==id.value)
       if(edit.value==='rename') {title.value=name.value; edit.value=''}
       else {drafts.delete(id.value);clear();restore()}
     })
@@ -290,11 +326,11 @@ function setup() {
     if(!validate()){error.value='有附件失效，请移除或重新添加。';return}
     const sending=[...ctx.files.value]
     const attachments=sending.map(f=>f.key)
-    if (!online.value || busy.value || !message) return
+    if (!online.value || !modelsReady.value || !current.value || busy.value || !message) return
     guard(async()=>{
       if (!id.value) {
         const data=await call<{id:string}>('new',{model:model.value})
-        id.value=data.id; title.value=message.slice(0,60)
+        historyAt=0; id.value=data.id; title.value=message.slice(0,60)
       }
       if(sending.length)submitted.set(id.value+'|'+message+JSON.stringify(sending.map(({title,body})=>({title,body}))),sending)
       draft.value=''; running.value=true
@@ -400,7 +436,7 @@ function setup() {
     }
     start()
   })
-  return {...ctx,batches,outstanding,chartBlock,fresh,restore,repeat,icon,paste,nav,navigate,scroll,bottom,away,filtered,searchText,detach,sent,drawLocal,plot,current,labels,effort,groups,online,loading,running,stopping,historyOpen,error,draft,title,model,models,rows,threads,approvals,
+  return {...ctx,modelsReady,modelError,refreshModels,historyLoading,historyError,loadHistory,batches,outstanding,chartBlock,fresh,restore,repeat,icon,paste,nav,navigate,scroll,bottom,away,filtered,searchText,detach,sent,drawLocal,plot,current,labels,effort,groups,online,loading,running,stopping,historyOpen,error,draft,title,model,models,rows,threads,approvals,
     id,turn,older,more,input,timeline,edit,name,busy,examples,markdown,clear,history,open,update,send,stop,answer,
     copy,key,resize,format,init,loadOlder:()=>guard(turns),use:(s:string)=>{draft.value=s;focus();nextTick(resize)}}
 }

@@ -63,6 +63,11 @@ public final class ChatSmoke {
         tool.addProperty("error", "max_rows private");
         var failure = CodexChat.visible(tool);
         check(text(failure,"reason").contains("200") && !failure.toString().contains("private"));
+        for (String message : List.of("数据库正在连接","数据库连接等待超时","并发查询已达上限","请求超时")) {
+            tool.addProperty("error", message + " private");
+            var safeFailure = CodexChat.visible(tool);
+            check(text(safeFailure,"reason").contains(message) && !safeFailure.toString().contains("private"));
+        }
         var stats = object("schema","COP_OPR","table","contracts","duplicate_by",List.of("a","b"));
         check(DatabaseTools.countSql(stats).contains("GROUP BY \"a\", \"b\""));
         for (String bad : List.of("a FROM t", "password", "phone", "a,b", "a\"")) {
@@ -99,6 +104,17 @@ public final class ChatSmoke {
 
         var out = new LinkedBlockingQueue<JsonObject>();
         try (var chat = new CodexChat(Path.of("."), out::offer)) {
+            for (String asset : List.of("echarts.js", "mermaid.js")) {
+                check(ChatSmoke.class.getResource("/assistant/" + asset) != null);
+            }
+            try (var html = ChatSmoke.class.getResourceAsStream("/assistant/index.html")) {
+                check(html != null && html.readAllBytes().length < 1_000_000);
+            }
+            for (String op : List.of("new","send")) {
+                chat.submit(object("op", op, "model", "cached-only", "seq", 2));
+                var blocked = out.poll(3, TimeUnit.SECONDS);
+                check(blocked != null && text(blocked,"error").contains("模型列表"));
+            }
             for (String op : List.of("open", "rename", "archive", "send", "turns", "answer", "command/exec")) {
                 chat.submit(object("op", op, "seq", 1, "id", "unlisted"));
                 var reply = out.poll(3, TimeUnit.SECONDS);

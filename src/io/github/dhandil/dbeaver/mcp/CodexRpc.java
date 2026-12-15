@@ -82,7 +82,7 @@ final class CodexRpc implements AutoCloseable {
         }
         writer = process.outputWriter(StandardCharsets.UTF_8);
         Thread.ofVirtual().name("Codex stdio").start(this::read);
-        call("initialize", object("clientInfo", object("name", "dbeaver_codex", "title", "DBeaver Codex", "version", "0.11.1"),
+        call("initialize", object("clientInfo", object("name", "dbeaver_codex", "title", "DBeaver Codex", "version", "0.11.3"),
             "capabilities", object("experimentalApi", true)));
         write(object("method", "initialized"));
     }
@@ -119,6 +119,9 @@ final class CodexRpc implements AutoCloseable {
             if (response.has("error")) throw new McpFailure("Codex 请求失败（" + method + "），请检查登录、模型和会话状态。");
             return response.get("result") instanceof JsonObject result ? result : object();
         } catch (TimeoutException timeout) {
+            // These reads have no side effects. Discard late replies without losing the session.
+            if ("model/list".equals(method)) throw new McpFailure("模型列表加载超时，仍可查看历史。");
+            if ("thread/list".equals(method)) throw new McpFailure("历史列表加载超时，请重试。");
             close();
             events.accept(object("method", "disconnected"));
             throw new McpFailure("Codex 响应超时，请重新连接。");

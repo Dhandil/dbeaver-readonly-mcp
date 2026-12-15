@@ -17,7 +17,10 @@ final class CodexChat implements AutoCloseable {
     private final CodexRpc rpc = new CodexRpc(this::event);
     private final ExecutorService queue = Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
     private final Set<String> threads = new HashSet<>();
-    private final Map<String, Set<String>> models = new HashMap<>();
+    // Only the catalogue may run concurrently with thread actions.
+    private final ExecutorService catalogue = Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
+    private static volatile JsonArray cachedModels = new JsonArray();
+    private volatile Map<String, Set<String>> models = Map.of();
     private final Map<String, JsonObject> approvals = new ConcurrentHashMap<>();
     private volatile String active = "";
     private String queryTurn = "";
@@ -30,7 +33,8 @@ final class CodexChat implements AutoCloseable {
     void bind(Attachments contexts) { LocalCharts.views.put(rpc.owner,contexts); }
 
     void submit(JsonObject request) {
-        queue.execute(() -> {
+        var executor = "models".equals(text(request, "op")) ? catalogue : queue;
+        executor.execute(() -> {
             var reply = object("seq", request.get("seq"));
             try {
                 reply.add("result", action(request));
@@ -63,12 +67,18 @@ final class CodexChat implements AutoCloseable {
     private JsonObject action(JsonObject req) throws IOException {
         String op = text(req, "op"), id = text(req, "id"), model = text(req, "model");
         String cursor = text(req, "cursor");
+        if (("send".equals(op) || "new".equals(op)) && (models.isEmpty() || model.isEmpty()))
+            throw new McpFailure("请等待模型列表更新并选择模型。");
         if (!model.isEmpty() && !models.containsKey(model)) throw new McpFailure("请重新选择可用模型。");
         switch (op) {
             case "init" -> {
                 Files.createDirectories(dir, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
                 if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) throw new McpFailure("助手工作目录不可用。");
                 rpc.start(dir);
+                return object("models", cachedModels.deepCopy());
+            }
+            case "models" -> {
+                var fresh = new HashMap<String, Set<String>>();
                 var options = new JsonArray();
                 String next = "";
                 do {
@@ -77,7 +87,7 @@ final class CodexChat implements AutoCloseable {
                         var m = row.getAsJsonObject();
                         if ("true".equals(text(m, "hidden"))) continue;
                         String value = text(m, "model");
-                        if (value.isBlank() || models.containsKey(value)) continue;
+                        if (value.isBlank() || fresh.containsKey(value)) continue;
                         var levels = new LinkedHashSet<String>();
                         if (m.get("supportedReasoningEfforts") instanceof JsonArray efforts) {
                             for (var entry : efforts) {
@@ -85,12 +95,15 @@ final class CodexChat implements AutoCloseable {
                                 if (!level.isBlank()) levels.add(level);
                             }
                         }
-                        models.put(value, levels);
+                        fresh.put(value, levels);
                         options.add(object("id", value, "label", text(m, "displayName"), "default", m.get("isDefault"),
                             "levels", levels, "saved", preference(value, null)));
                     }
                     next = text(page, "nextCursor");
                 } while (!next.isEmpty());
+                if (fresh.isEmpty()) throw new McpFailure("未获取到可用模型，请重新加载。");
+                models = Map.copyOf(fresh);
+                cachedModels = options.deepCopy();
                 return object("models", options);
             }
             case "history" -> {
@@ -231,7 +244,10 @@ final class CodexChat implements AutoCloseable {
         if (detail.contains("max_rows")) return "行数超限，请使用 1 到 200 的整数。";
         if (detail.contains("活动 SQL")) return "请打开已授权连接的 SQL 编辑器。这里无法读取 MCP 查询预览。";
         if (detail.contains("connection_id")) return "未选定有效授权连接，请重新获取连接列表。";
-        if (detail.contains("超时")) return "请求超时，请缩小查询范围。";
+        if (detail.contains("数据库正在连接")) return "数据库正在连接，请勿重复发起连接。若长时间无响应，请检查连接状态。";
+        if (detail.contains("并发查询已达上限")) return "并发查询已达上限（4 个）。请检查查询和连接状态，勿连续重试。若长期无法恢复，请保存工作后重启 DBeaver。";
+        if (detail.contains("数据库连接等待超时")) return "数据库连接等待超时，请勿连续重试。请检查网络和数据库服务，必要时在 DBeaver 中手动重新连接。";
+        if (detail.contains("超时")) return "请求超时，操作可能仍在进行。请先检查连接和任务状态，避免重复提交。";
         if (detail.contains("并发")) return "并发请求过多，请稍后再试。";
         if (detail.contains("未启动")) return "请先启动只读 MCP 服务。";
         if (detail.contains("参数")) return "工具参数无效，请检查名称、类型及大小写。";
@@ -371,6 +387,7 @@ final class CodexChat implements AutoCloseable {
     @Override public void close() {
         LocalCharts.views.remove(rpc.owner);
         DatabaseTools.turns.remove(rpc.owner);
+        catalogue.shutdownNow();
         queue.shutdownNow();
         rpc.close();
         approvals.clear();

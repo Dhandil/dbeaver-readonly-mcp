@@ -98,6 +98,17 @@ function options(type:string,d:Data,x:number,y:number[],title:string,zoom:boolea
       stack:type==='stacked'?'sum':undefined,
       data:scatter?xs.flatMap((v,i)=>v==null||ys[j][i]==null?[]:[[v,ys[j][i]]]):ys[j]}))}
 }
+// Load only the two trusted scripts bundled with this plugin, never model content.
+export function loadLibrary(name:'echarts'|'mermaid'){
+  if(window[name])return true
+  const source=window.dbeaverChat(JSON.stringify({op:'library',name}))
+  if(typeof source!=='string')return false
+  const script=document.createElement('script')
+  script.textContent=source
+  document.head.append(script)
+  script.remove()
+  return !!window[name]
+}
 const instances=new Map<HTMLElement,()=>void>()
 export function charts(root:HTMLElement){
   for(const [el,dispose] of instances)if(!el.isConnected){dispose();instances.delete(el)}
@@ -113,6 +124,7 @@ export function charts(root:HTMLElement){
       const graph=document.createElement('div'),settings=document.createElement('div'),note=document.createElement('small')
       graph.className='plot';settings.className='settings'
       block.append(settings,graph,note);pre.hidden=true
+      if(!loadLibrary('echarts'))throw Error()
       const chart=window.echarts.init(graph,undefined,{renderer:'svg'})
       const needsZoom=()=>d.rows.length>50||(d.rows.length>15&&graph.clientWidth<d.rows.length*32)
       let zoom=needsZoom()

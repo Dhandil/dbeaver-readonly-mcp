@@ -13,8 +13,10 @@ const bundle = await build({
   define: {'process.env.NODE_ENV':'"production"', __VUE_OPTIONS_API__:'false',
     __VUE_PROD_DEVTOOLS__:'false', __VUE_PROD_HYDRATION_MISMATCH_DETAILS__:'false'}
 })
-const js = (read('node_modules/echarts/dist/echarts.min.js')+';\n'+read('node_modules/mermaid/dist/mermaid.min.js')+';\n'+bundle.outputFiles[0].text).replaceAll(/<\/script/gi, '<\\/script')
+const js = bundle.outputFiles[0].text.replaceAll(/<\/script/gi, '<\\/script')
 mkdirSync(target, {recursive:true})
+for (const name of ['echarts','mermaid'])
+  writeFileSync(join(target,name+'.js'),read('node_modules/'+name+'/dist/'+name+'.min.js'))
 writeFileSync(join(target,'index.html'), `<!doctype html><html lang="zh-CN"><head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">

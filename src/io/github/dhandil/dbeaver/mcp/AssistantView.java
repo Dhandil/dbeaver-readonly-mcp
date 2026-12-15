@@ -55,6 +55,13 @@ public final class AssistantView extends ViewPart {
                     try {
                         var req = JsonParser.parseString(data).getAsJsonObject();
                         String op = CodexRpc.text(req, "op");
+                        if ("library".equals(op)) {
+                            String name = text(req, "name");
+                            if (!"echarts".equals(name) && !"mermaid".equals(name)) return false;
+                            try (var asset = AssistantView.class.getResourceAsStream("/assistant/" + name + ".js")) {
+                                return asset == null ? false : new String(asset.readAllBytes(), StandardCharsets.UTF_8);
+                            } catch (IOException ignored) { return false; }
+                        }
                         if ("saveChart".equals(op)) {
                             String image=text(req,"value");
                             if(!image.matches("data:image/(png|svg\\+xml);base64,[a-zA-Z0-9+/=]+")) return false;

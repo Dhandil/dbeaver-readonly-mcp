@@ -128,7 +128,7 @@ def call_plugin(name, arguments):
                     return {"error": "DBeaver 返回的结果不完整或超过大小限制。"}
                 reply = json.loads(raw)
                 if not isinstance(reply, dict) or reply.get("protocol") != 5:
-                    return {"error": "请把 DBeaver 插件更新到 0.11.1 后重新启动服务。当前响应未通过隐私协议检查。"}
+                    return {"error": "请把 DBeaver 插件更新到 0.11.2 后重新启动服务。当前响应未通过隐私协议检查。"}
                 if not ("data" in reply or isinstance(reply.get("error"), str)):
                     return {"error": "DBeaver 返回了无法识别的 MCP 响应。"}
                 return reply
@@ -136,8 +136,10 @@ def call_plugin(name, arguments):
         if name == "get_database_context":
             return {"data": {"running": False, "connection_available": False}}
         return {"error": "DBeaver 只读 MCP 未启动，请检查应用和连接授权。"}
-    except TimeoutError:
-        return {"error": "等待 DBeaver 超时，请缩小查询范围并检查连接状态。"}
+    except (socket.timeout, TimeoutError):
+        if name == "connect_database":
+            return {"error": "数据库连接等待超时（35 秒），底层可能仍在连接。请勿连续重试，请检查网络和数据库服务，必要时在 DBeaver 中手动重新连接。"}
+        return {"error": "等待 DBeaver 响应超时（35 秒），操作可能仍在进行。请先检查连接和任务状态，避免重复提交。"}
     except (OSError, ValueError):
         return {"error": "无法读取 DBeaver 的本地 MCP 响应。"}
 
@@ -242,7 +244,7 @@ def handle(request):
         return result(request_id, {
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": True}},
-            "serverInfo": {"name": "dbeaver-readonly-mcp", "version": "0.11.1"},
+            "serverInfo": {"name": "dbeaver-readonly-mcp", "version": "0.11.3"},
         })
     if method == "ping":
         return result(request_id, {})

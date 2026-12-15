@@ -15,14 +15,17 @@
   <button @click="edit=''">取消</button>
   <button class="primary" :disabled="loading||(edit==='rename'&&!name)" @click="update">{{edit==='rename'?'保存':'确认归档'}}</button>
 </div>
+<div v-if="online&&modelError" class="error" role="alert">{{modelError}} <button @click="refreshModels">重试加载模型</button></div>
 <aside v-if="historyOpen">
   <div><strong>历史会话</strong><button @click="historyOpen=false">返回</button></div>
   <input v-model="searchText" class="find" type="search" placeholder="搜索会话标题" @keydown.enter="more&&history(true,true)">
-  <p v-if="threads.length&&!filtered.length&&!loading">未找到匹配项{{more?'，可加载更多历史记录':''}}</p>
+  <p v-if="threads.length&&!filtered.length&&!historyLoading&&!historyError">未找到匹配项{{more?'，可加载更多历史记录':''}}</p>
   <button class="thread" v-for="t in filtered" :class="{selected:t.id===id}" :key="t.id" @click="open(t)" :disabled="loading"><span>{{t.title || '未命名会话'}}</span><time>{{format(t.time)}}</time></button>
-  <p v-if="!threads.length && !loading">还没有助手会话</p>
-  <button v-if="more" class="more" @click="history(true,!!searchText)" :disabled="loading">{{searchText?'搜索其余历史':'查看更多'}}</button>
-  <p v-if="loading">正在读取会话…</p>
+  <p v-if="!threads.length && !historyLoading && !historyError">还没有助手会话</p>
+  <button v-if="more" class="more" @click="history(true,!!searchText)" :disabled="loading||historyLoading">{{searchText?'搜索其余历史':'查看更多'}}</button>
+  <p v-if="historyError">{{historyError}} <button @click="loadHistory()">重试</button></p>
+  <p v-if="historyLoading" role="status">{{threads.length?'正在更新列表…':'正在读取会话…'}}</p>
+  <p v-if="loading">正在恢复对话…</p>
 </aside>
 <main v-show="!historyOpen" ref="timeline" @scroll="scroll" role="log">
   <div class="flow">
@@ -95,17 +98,18 @@
     </section>
     <textarea @paste="paste" rows="1" maxlength="32000" ref="input" aria-label="消息" placeholder="询问 Codex，右键添加上下文，Shift + Enter 换行" :readonly="loading" v-model="draft" @input="resize" @keydown="key"></textarea>
     <div class="bar">
-      <select v-model="model" aria-label="选择模型" :disabled="busy||!online">
+      <span v-if="online&&!modelsReady&&!modelError" class="note" role="status">更新模型中</span>
+      <select v-model="model" aria-label="选择模型" :disabled="busy||!online||!modelsReady">
         <option v-if="!models.length" value="">默认模型</option>
         <option v-for="m in models" :key="m.id" :value="m.id">{{m.label||m.id}}</option>
       </select>
-      <select v-if="current?.levels.length" v-model="effort" aria-label="思考强度" title="思考强度" :disabled="busy||!online">
+      <select v-if="current?.levels.length" v-model="effort" aria-label="思考强度" title="思考强度" :disabled="busy||!online||!modelsReady">
         <option value="">思考 · 默认</option>
         <option v-for="l in current.levels" :key="l" :value="l">思考 · {{labels[l]||l}}</option>
       </select>
       <span class="readonly" title="仅使用已授权的只读数据库工具">只读 MCP</span>
       <button v-if="running" class="submit stop" :disabled="!turn || stopping" @click="stop" title="停止生成" aria-label="停止生成"><b></b></button>
-      <button v-else class="submit" :disabled="!draft.trim() || !online || busy" @click="send" title="发送" aria-label="发送"><svg viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button>
+      <button v-else class="submit" :disabled="!draft.trim() || !online || !modelsReady || !current || busy" @click="send" title="发送" aria-label="发送"><svg viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button>
     </div>
   </div>
 </footer>

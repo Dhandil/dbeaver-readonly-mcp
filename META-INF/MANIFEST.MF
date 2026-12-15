@@ -2,7 +2,7 @@ Manifest-Version: 1.0
 Bundle-ManifestVersion: 2
 Bundle-Name: DBeaver Read-Only MCP
 Bundle-SymbolicName: io.github.dhandil.dbeaver.readonlymcp;singleton:=true
-Bundle-Version: 0.11.1
+Bundle-Version: 0.11.3
 Bundle-Vendor: Dhandil
 Bundle-Activator: io.github.dhandil.dbeaver.mcp.McpPlugin
 Bundle-ActivationPolicy: lazy
